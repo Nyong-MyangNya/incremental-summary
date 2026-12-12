@@ -1,9 +1,9 @@
-# Custom Summary 분석 보고서
+# Incremental Summary 분석 보고서
 
 - **작성일**: 2026-12-12
 - **대상 SillyTavern 버전**: `1.19.1` (`package.json`)
 - **대상 확장 버전**: `1.0.0` (`manifest.json`)
-- **수정 가능 범위**: `public/scripts/extensions/third-party/custom-summary/` 및 하위 폴더 (그 외 SillyTavern 소스는 읽기 전용)
+- **수정 가능 범위**: `public/scripts/extensions/third-party/incremental-summary/` 및 하위 폴더 (그 외 SillyTavern 소스는 읽기 전용)
 
 ---
 
@@ -20,7 +20,7 @@
   - Text Completion: `public/script.js` `formatMessageHistoryItem()` (`L5841-L5843`)에서 `chatItem.extra?.[IGNORE_SYMBOL]`이면 빈 문자열 반환.
   - Chat Completion: `public/scripts/openai.js` `setOpenAIMessages()` (`L584-L587`)에서 `chat[j].extra?.[IGNORE_SYMBOL]`이면 건너뜀.
 - **제약 사항**:
-  1. `Symbol` 프로퍼티는 `JSON.stringify`로 직렬화되지 않으므로 채팅 저장/재로딩 시 유지되지 않음(`CHAT_CHANGED` 등에서 `customSummaryExcluded`를 읽어 재적용 필요).
+  1. `Symbol` 프로퍼티는 `JSON.stringify`로 직렬화되지 않으므로 채팅 저장/재로딩 시 유지되지 않음(`CHAT_CHANGED` 등에서 `incrementalSummaryExcluded`를 읽어 재적용 필요).
   2. `public/script.js` `coreChat` 필터(`L4496`)와 World Info 스캔용 `chatForWI`(`L4624`)는 `IGNORE_SYMBOL`을 필터링하지 않음. 따라서 `IGNORE_SYMBOL`이 설정된 메시지도 World Info 키워드 스캔 대상에 계속 포함됨.
   3. `public/script.js` `syncMesToSwipe()`(`L6939`) 및 `syncSwipeToMes()`(`L7015`)는 `structuredClone(extra)`를 수행하므로, 스와이프 전환 시 `extra[IGNORE_SYMBOL]`가 복사되지 않고 유실됨.
 
@@ -50,16 +50,16 @@
 
 ---
 
-## 2. 현재 `custom-summary` 확장 구조
+## 2. 현재 `incremental-summary` 확장 구조
 
 ### 2.1 파일 구성
-- `manifest.json`: `Custom Summary` v1.0.0, `loading_order: 20`, `hooks.activate: "init"`
+- `manifest.json`: `Incremental Summary` v1.0.0, `loading_order: 20`, `hooks.activate: "init"`
 - `style.css`: `#extensions_settings2` 내 설정 UI, 요약본 출력창, 디버그 배치 목록, 프리셋/실행 버튼 스타일
 - `index.js` (1,067줄):
   - **로컬라이제이션 (`L35-L111`)**: `KOREAN_TRANSLATIONS`를 `addLocaleData`로 등록 (`ko*` 로케일 지원).
   - **설정/프리셋 (`L113-L202`, `L813-L974`)**: `enabled`, `chunkSize`(10), `keepRecent`(2), `responseLength`(700), `compactAfterTokens`(3000), `injectionRole`(SYSTEM=0), 프리셋 3종(`단순 사실 목록`, `대사 원문 + 지문 요약`, `대사와 지문 상세 요약`) 및 커스텀 프리셋 관리.
-  - **채팅 상태 (`L204-L216`)**: `context.chatMetadata.customSummary = { summary: '', batches: [] }`.
-  - **요약 주입 (`L218-L230`)**: `<custom_summary>\n...\n</custom_summary>`를 `IN_PROMPT` depth `0`에 주입.
+  - **채팅 상태 (`L204-L216`)**: `context.chatMetadata.incrementalSummary = { summary: '', batches: [] }`.
+  - **요약 주입 (`L218-L230`)**: `<recap>\n...\n</recap>`를 `IN_PROMPT` depth `0`에 주입.
   - **대상 선별 (`L384-L411`)**: `getTargetIndices()`로 미요약·미제외 메시지를 유저 발화 기준 `turns`로 묶고, 최근 `keepRecent` 턴을 제외한 뒤 `chunkSize` 내에서 배치 선택.
   - **요약/압축/초기화 (`L420-L811`)**: `generateSummaryQuietPrompt`, `summarize`, `compactSummaryText`, `compactSummaryManually`, `resetAndResummarize`.
   - **이벤트 구독 (`L1058-L1066`)**: `CHAT_CHANGED`, `GENERATION_ENDED`, `MESSAGE_EDITED`, `MESSAGE_UPDATED`, `MESSAGE_DELETED`, `MESSAGE_SWIPED`.
@@ -76,7 +76,7 @@
 | **ISSUE-04** | 높음 | 삭제/편집 정합성 | `state.batches`가 메시지 객체/ID가 아닌 배열 `indices`를 저장해 중간 메시지 삭제(`MESSAGE_DELETED`) 시 인덱스가 밀림. 이미 요약된 메시지 편집(`MESSAGE_EDITED`) 시 재요약이나 동기화가 이루어지지 않음. | `index.js` `L643-L648`, `L772-L800`, `L1063-L1065` |
 | **ISSUE-05** | 중간 | 턴(`turns`) 계산 결함 | `getTargetIndices()`가 `entry.message.is_user \|\| turns.length === 0` 조건으로만 턴을 나눔. 유저 입력 없이 AI 발화가 연속되면(그룹 채팅/연속 생성) 전부 1턴으로 묶여 `keepRecent >= 1`일 때 요약이 전혀 트리거되지 않을 수 있음. | `index.js` `L384-L411` |
 | **ISSUE-06** | 중간 | 그룹 채팅 타이밍 충돌 | 그룹 채팅에서 `GENERATION_ENDED`가 `generateGroupWrapper`의 `finally`(`is_group_generating = false`)보다 먼저 발생함. 이 시점에 `onChatEvent`가 `Generate('quiet')`를 호출하면 `selected_group && !is_group_generating` 분기를 우회해 상태가 꼬일 수 있음. | `index.js` `L745-L751`, `L1062`, `group-chats.js` `L1063-L1080` |
-| **ISSUE-07** | 중간 | 레거시 복구 오작동 | `restoreLegacyHiddenMessages()`가 `!settings.enabled`일 때 `customSummary` 마커가 없는 메시지까지 `is_user` 포함 `is_system` 블록을 전부 `is_system = false`로 변경해 다른 기능으로 숨긴 메시지를 건드릴 위험이 있음. | `index.js` `L234-L274` |
+| **ISSUE-07** | 중간 | 레거시 복구 오작동 | `restoreLegacyHiddenMessages()`가 `!settings.enabled`일 때 `incrementalSummary` 마커가 없는 메시지까지 `is_user` 포함 `is_system` 블록을 전부 `is_system = false`로 변경해 다른 기능으로 숨긴 메시지를 건드릴 위험이 있음. | `index.js` `L234-L274` |
 | **ISSUE-08** | 중간 | 삽입 위치/치환 방식 한계 | 요약문이 원문 구간 자리에 들어가지 않고 항상 `IN_PROMPT` 단일 블록으로만 주입됨. "채팅 이력 중간의 원문 일부를 요약문으로 대체"하는 요구에 맞는지 아키텍처 검토 필요. | `index.js` `L218-L230` |
 | **ISSUE-09** | 낮음 | 재요약 컨텍스트 초과 | `resetAndResummarize()`가 `allAtOnce: true`로 전체 이력을 1회 요청으로 보내므로 긴 채팅에서는 컨텍스트 한도를 초과함. | `index.js` `L753-L811` |
-| **ISSUE-10** | 낮음 | 입력 검증·ID·UX | 숫자 설정 입력 핸들러(`L880-L891`)에 범위/정수/NaN 검증 없음. `batchId`가 `Date.now()` 단일 값이라 1ms 내 충돌 가능. `summarize()` 다중 배치 실행 중 `#custom-summary-current`가 루프 종료 시점에만 갱신됨. 에러 throw 문구 미번역. | `index.js` `L484`, `L628`, `L653-L693`, `L880-L891` |
+| **ISSUE-10** | 낮음 | 입력 검증·ID·UX | 숫자 설정 입력 핸들러(`L880-L891`)에 범위/정수/NaN 검증 없음. `batchId`가 `Date.now()` 단일 값이라 1ms 내 충돌 가능. `summarize()` 다중 배치 실행 중 `#incremental-summary-current`가 루프 종료 시점에만 갱신됨. 에러 throw 문구 미번역. | `index.js` `L484`, `L628`, `L653-L693`, `L880-L891` |

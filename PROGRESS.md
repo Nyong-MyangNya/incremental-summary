@@ -1,4 +1,4 @@
-# Custom Summary 개발 진척 상황
+# Incremental Summary 개발 진척 상황
 
 - **최종 업데이트**: 2026-12-12
 - **현재 단계**: 초기 분석 완료 (수정 작업 대기 중)
@@ -29,14 +29,14 @@
 상태 표기: `[ ]` 대기 · `[/]` 진행 중 · `[x]` 완료 · `[-]` 보류/제외
 
 ### Phase 0. 분석 및 기준 수립
-- [x] **TASK-00**: SillyTavern 코어 및 `custom-summary` 현재 코드 전수 분석 및 문서화 (`2026-12-12`)
+- [x] **TASK-00**: SillyTavern 코어 및 `incremental-summary` 현재 코드 전수 분석 및 문서화 (`2026-12-12`)
 
 ### Phase 1. 핵심 치명 버그 수정
-- [ ] **TASK-01** (`ISSUE-01`): 요약 요청 중 기존 `<custom_summary>` 중복 주입 제거 또는 역할 분리 (중복 요약 방지)
+- [ ] **TASK-01** (`ISSUE-01`): 요약 요청 중 기존 `<recap>` 중복 주입 제거 또는 역할 분리 (중복 요약 방지)
 - [ ] **TASK-02** (`ISSUE-02`): 요약/압축 호출 시 불필요한 캐릭터 설정·메인 프롬프트·World Info 스캔 오염 차단
 - [ ] **TASK-03** (`ISSUE-03`): `MESSAGE_SWIPED` 시 `IGNORE_SYMBOL` 재적용 및 스와이프 중 자동 요약/마커 충돌 방지
 - [ ] **TASK-04** (`ISSUE-04`): `MESSAGE_DELETED` 시 `batches.indices` 인덱스 보정 및 `MESSAGE_EDITED` 시 요약 정합성 처리
-- [ ] **TASK-05** (`ISSUE-07`): `restoreLegacyHiddenMessages()`가 `customSummary` 무관 메시지의 `is_system`을 건드리지 않도록 제한
+- [ ] **TASK-05** (`ISSUE-07`): `restoreLegacyHiddenMessages()`가 `incrementalSummary` 무관 메시지의 `is_system`을 건드리지 않도록 제한
 
 ### Phase 2. 트리거·턴·그룹 채팅 안정화
 - [ ] **TASK-06** (`ISSUE-05`): `getTargetIndices()` 턴 계산 보완 (AI 연속 발화, 중간 제외 메시지 존재 시 동작 검증)
@@ -55,7 +55,7 @@
 ### 2026-12-12
 - **수행 내용**:
   - SillyTavern(`1.19.1`)의 `IGNORE_SYMBOL`, `setExtensionPrompt`, `generateQuietPrompt`, `PromptManager`, 스와이프/삭제/그룹 채팅 이벤트 흐름 분석.
-  - `custom-summary` (`manifest.json`, `style.css`, `index.js`) 구조 검토 및 10건의 주요 이슈(`ISSUE-01`~`ISSUE-10`) 식별.
+  - `incremental-summary` (`manifest.json`, `style.css`, `index.js`) 구조 검토 및 10건의 주요 이슈(`ISSUE-01`~`ISSUE-10`) 식별.
   - `ANALYSIS.md` 및 `PROGRESS.md` 생성.
 - **다음 예정**:
   - Phase 1~2 설계 방향 확정 후 `TASK-01`부터 순차 수정 진행.

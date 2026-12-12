@@ -1,0 +1,1067 @@
+import {
+    getContext,
+    extension_settings,
+} from '../../../extensions.js';
+import { Popup } from '../../../popup.js';
+import {
+    eventSource,
+    event_types,
+    generateQuietPrompt,
+    saveChatDebounced,
+    saveSettingsDebounced,
+    setExtensionPrompt,
+    extension_prompt_roles,
+    extension_prompt_types,
+    substituteParams,
+    main_api,
+} from '../../../../script.js';
+import { IGNORE_SYMBOL } from '../../../constants.js';
+import { getTokenCountAsync } from '../../../tokenizers.js';
+import { chat_completion_sources, oai_settings } from '../../../openai.js';
+import { addLocaleData, getCurrentLocale, t, translate } from '../../../i18n.js';
+import { power_user } from '../../../power-user.js';
+
+const MODULE_ID = 'customSummary';
+const INJECT_ID = 'custom-summary-context';
+const SUMMARY_REQUEST_MARKER = 'Custom Summary extension request:';
+const EXTENSION_TITLE = 'Custom Summary';
+
+const PRESET_LABELS = {
+    '단순 사실 목록': 'Simple factual list',
+    '대사 원문 + 지문 요약': 'Original dialogue + summarized narration',
+    '대사와 지문 상세 요약': 'Detailed dialogue and narration',
+};
+
+const KOREAN_TRANSLATIONS = {
+    'Custom Summary': '사용자 요약',
+    'Simple factual list': '단순 사실 목록',
+    'Original dialogue + summarized narration': '대사 원문 + 지문 요약',
+    'Detailed dialogue and narration': '대사와 지문 상세 요약',
+    'Next batch: ${0} (${1} message(s)).': '다음 묶음: ${0} (${1}개 메시지).',
+    'No eligible messages. Keeping the most recent ${0} turn(s) unsummarized.': '요약할 메시지가 없습니다. 최근 ${0}개 대화 턴은 요약하지 않고 유지합니다.',
+    '${0} message(s) summarized. ${1}': '${0}개 메시지를 요약했습니다. ${1}',
+    'Processed ${0} message(s) in a single request.': '${0}개 메시지를 한 번의 요청으로 처리했습니다.',
+    'Summarized ${0} message(s) in one request.': '${0}개 메시지를 한 번의 요청으로 요약했습니다.',
+    'No source messages have been summarized in this chat.': '이 채팅에서 요약된 원본 메시지가 없습니다.',
+    '${0} - ${1} message(s)': '${0} - ${1}개 메시지',
+    'Previously summarized': '이전에 요약됨',
+    'New summary from this batch': '이 묶음의 새 요약',
+    'User': '사용자',
+    'Character': '캐릭터',
+    'Select a valid summary preset.': '올바른 요약 프리셋을 선택하세요.',
+    'Summarizing chat history...': '채팅 기록을 요약하는 중...',
+    'The model returned an empty summary. Remaining messages were not summarized.': '모델이 빈 요약을 반환했습니다. 남은 메시지는 요약하지 않았습니다.',
+    'Processed ${0} message(s) in ${1} batch(es); continuing through eligible history...': '${1}개 묶음에서 ${0}개 메시지를 처리했습니다. 요약 가능한 기록을 계속 처리합니다...',
+    'Summary is ${0} tokens; compacting to stay under ${1} tokens...': '요약이 ${0}토큰입니다. ${1}토큰 이하로 압축합니다...',
+    'Compacted summary is still ${0} tokens, above the ${1}-token threshold.': '압축 후에도 요약이 ${0}토큰으로 기준인 ${1}토큰을 초과합니다.',
+    'Summarized ${0} message(s) in ${1} batch(es).': '${1}개 묶음에서 ${0}개 메시지를 요약했습니다.',
+    'Wait for the current summary request to finish.': '현재 요약 요청이 끝날 때까지 기다려 주세요.',
+    'There is no summary to compact.': '압축할 요약이 없습니다.',
+    'Compacting the current summary...': '현재 요약을 압축하는 중...',
+    'Compacted summary from ${0} to ${1} tokens. Batch results remain available below.': '요약을 ${0}토큰에서 ${1}토큰으로 압축했습니다. 묶음별 결과는 아래에서 확인할 수 있습니다.',
+    'Reset and summarize from the beginning?': '초기화 후 처음부터 다시 요약할까요?',
+    'This clears the current summary and re-enables its source messages. History older than the configured recent turns is sent in one request. Very long chats may exceed the model context limit.': '현재 요약을 지우고 원본 메시지를 다시 활성화합니다. 설정된 최근 대화 턴을 제외한 기록을 한 번의 요청으로 보냅니다. 채팅이 너무 길면 모델의 컨텍스트 한도를 초과할 수 있습니다.',
+    'Summary reset. Reprocessing eligible history from the beginning in one request.': '요약을 초기화했습니다. 요약 가능한 기록을 처음부터 한 번의 요청으로 다시 처리합니다.',
+    'Built-in presets cannot be deleted.': '기본 프리셋은 삭제할 수 없습니다.',
+    'Delete this custom preset.': '이 사용자 프리셋을 삭제합니다.',
+    'Restore this built-in preset to its defaults.': '기본 프리셋을 초기 상태로 되돌립니다.',
+    'Available for built-in presets only.': '기본 프리셋에서만 사용할 수 있습니다.',
+    'Enter a preset name.': '프리셋 이름을 입력하세요.',
+    'A preset with this name already exists.': '같은 이름의 프리셋이 이미 있습니다.',
+    'Built-in presets cannot be deleted. Use Reset built-in to restore the default instructions.': '기본 프리셋은 삭제할 수 없습니다. 기본 지시문으로 되돌리려면 기본값으로 초기화를 사용하세요.',
+    'At least one preset is required.': '프리셋을 하나 이상 남겨야 합니다.',
+    'Reset is available for built-in presets only.': '초기화는 기본 프리셋에서만 사용할 수 있습니다.',
+    'Enable the summary feature to run summarization.': '요약 기능을 켜야 요약을 실행할 수 있습니다.',
+    'Enable the summary feature to compact the summary.': '요약 기능을 켜야 요약을 압축할 수 있습니다.',
+    'Enable the summary feature to reset and resummarize.': '요약 기능을 켜야 초기화 후 다시 요약할 수 있습니다.',
+    'Enable summary feature': '요약 기능 사용',
+    'Current chat summary': '현재 채팅 요약',
+    'No summary has been generated for this chat yet.': '이 채팅의 요약이 아직 없습니다.',
+    'Summarized source messages': '요약된 원본 메시지',
+    'Messages per batch (keeps turns together)': '묶음당 메시지 수 (대화 턴 유지)',
+    'Recent turns to keep unsummarized': '요약하지 않고 유지할 최근 대화 턴 수',
+    'Automatically compact above (tokens, 0 = off)': '다음 토큰 수 초과 시 자동 압축 (0 = 사용 안 함)',
+    'Summary response limit (tokens, 0 = default)': '요약 응답 한도 (토큰, 0 = 기본값)',
+    'Summary injection role': '요약 삽입 역할',
+    'System': '시스템',
+    'Assistant': '어시스턴트',
+    'Prompt preset': '프롬프트 프리셋',
+    'New preset name': '새 프리셋 이름',
+    'Add': '추가',
+    'Delete': '삭제',
+    'Reset built-in': '기본값으로 초기화',
+    'System instruction': '시스템 지시문',
+    'Batch summary instruction': '묶음 요약 지시문',
+    'Output instruction': '출력 형식 지시문',
+    'Compaction instruction': '압축 지시문',
+    'Compact current summary now': '현재 요약 압축',
+    'Summarize now': '지금 요약',
+    'Reset and resummarize from the beginning': '초기화 후 처음부터 다시 요약',
+};
+
+function registerLocaleData() {
+    const locale = getCurrentLocale();
+    if (locale.startsWith('ko')) {
+        addLocaleData(locale, KOREAN_TRANSLATIONS);
+    }
+}
+
+function uiText(text) {
+    return translate(text);
+}
+
+const DEFAULT_PRESETS = {
+    '단순 사실 목록': {
+        system: 'Create a very simple factual list from only the newly selected messages. Record explicit facts only; do not infer motives, emotions, causes, or unstated relationships.',
+        merge: 'Extract only distinct facts needed to understand what happened and the current situation. Include who did what, explicit relationships, decisions, locations, possessions, promises, and unresolved facts. Do not preserve dialogue verbatim; state only the factual information it explicitly provides. Exclude atmosphere, speculation, and interpretation.',
+        output: 'Return only a flat bullet list, with one short, simple factual statement per bullet. Use the conversation language. Do not use headings, paragraphs, narrative transitions, introductions, conclusions, or evaluations.',
+        compact: 'Rewrite the supplied summary as a very simple flat bullet list. Preserve distinct explicit facts, merge duplicates, and remove narrative wording. Do not add or infer facts. Use one short factual statement per bullet, with no headings or paragraphs.',
+    },
+    '대사 원문 + 지문 요약': {
+        system: 'Summarize only the newly selected messages by separating spoken dialogue from narration.',
+        merge: 'Keep every spoken line exactly as written, including its original wording, language, punctuation, and speaker. Do not translate, correct, shorten, combine, or paraphrase dialogue. Summarize only non-spoken narration such as actions, setting, and descriptions into concise explicit facts. Do not infer unstated thoughts or motives. Preserve the original order.',
+        output: 'Return only a chronological flat bullet list. Label each item [Original Dialogue] or [Narration Summary]. For dialogue, include the speaker and the exact spoken text. For narration, write a concise factual summary in the main language of the conversation. Do not add introductions, conclusions, or unrelated prose.',
+        compact: 'Keep every [Original Dialogue] item exactly unchanged and in its original order. Do not translate, correct, shorten, combine, or delete dialogue. Compress only [Narration Summary] items, merging duplicate narration facts without adding or inferring facts. Keep narration in the summary language and return the same chronological bullet-list format.',
+    },
+    '대사와 지문 상세 요약': {
+        system: 'Create a detailed, chronological summary of both dialogue and narration in only the newly selected messages. Do not invent or infer facts.',
+        merge: 'Summarize the substantive content of spoken dialogue and narration in detail. Preserve who said what, questions and answers, claims, decisions, promises, relationships, actions, setting details, and changes of state. Attribute claims to the speaker unless confirmed. Keep the sequence of events clear and exclude unsupported motives or interpretations.',
+        output: 'Return only a chronological flat bullet list. Label each item [Dialogue Summary] or [Narration Summary]. Summarize dialogue faithfully with speaker attribution and summarize narration in detail. Use the main language of the conversation. Do not turn the result into prose paragraphs or add introductions or conclusions.',
+        compact: 'Compress the supplied summary while retaining the important details from both dialogue and narration, speaker attribution, chronology, decisions, and state changes. Merge duplicates but do not add or infer facts. Keep the summary language and return a chronological bullet list labeled [Dialogue Summary] or [Narration Summary].',
+    },
+};
+
+const LEGACY_PRESET_ALIASES = {
+    Balanced: '단순 사실 목록',
+    Concise: '단순 사실 목록',
+    Detailed: '대사와 지문 상세 요약',
+};
+
+const DEFAULT_SETTINGS = {
+    enabled: true,
+    chunkSize: 10,
+    keepRecent: 2,
+    responseLength: 700,
+    compactAfterTokens: 3000,
+    injectionRole: extension_prompt_roles.SYSTEM,
+    activePreset: '단순 사실 목록',
+    presets: DEFAULT_PRESETS,
+};
+
+let settings = null;
+let summarizing = false;
+let initialized = false;
+
+function normalizeSettings() {
+    const saved = extension_settings[MODULE_ID] ?? {};
+    const presets = Object.fromEntries(
+        Object.entries(DEFAULT_PRESETS).map(([name, preset]) => [
+            name,
+            { ...preset, ...(saved.presets?.[name] ?? {}) },
+        ]),
+    );
+    const legacyLabels = [
+        ['[대사 원문]', '[Original Dialogue]'],
+        ['[대사 요약]', '[Dialogue Summary]'],
+        ['[지문 요약]', '[Narration Summary]'],
+    ];
+    for (const name of Object.keys(DEFAULT_PRESETS)) {
+        const preset = presets[name];
+        for (const field of ['system', 'merge', 'output', 'compact']) {
+            if (typeof preset[field] !== 'string') continue;
+            for (const [legacy, current] of legacyLabels) {
+                preset[field] = preset[field].replaceAll(legacy, current);
+            }
+        }
+    }
+    for (const [name, preset] of Object.entries(saved.presets ?? {})) {
+        if (Object.hasOwn(LEGACY_PRESET_ALIASES, name)) {
+            continue;
+        }
+        if (!(name in presets)) {
+            presets[name] = { ...DEFAULT_PRESETS['단순 사실 목록'], ...preset };
+        }
+    }
+
+    const savedSettings = { ...saved };
+    delete savedSettings.summaryTailChars;
+    settings = {
+        ...DEFAULT_SETTINGS,
+        ...savedSettings,
+        activePreset: LEGACY_PRESET_ALIASES[saved.activePreset] ?? saved.activePreset ?? DEFAULT_SETTINGS.activePreset,
+        presets,
+    };
+    const compactAfterTokens = Number(settings.compactAfterTokens);
+    settings.compactAfterTokens = Number.isFinite(compactAfterTokens)
+        ? Math.max(0, Math.floor(compactAfterTokens))
+        : DEFAULT_SETTINGS.compactAfterTokens;
+    extension_settings[MODULE_ID] = settings;
+    if (!settings.presets[settings.activePreset]) {
+        settings.activePreset = Object.keys(settings.presets)[0];
+    }
+}
+
+function getChatState() {
+    const context = getContext();
+    context.chatMetadata ??= {};
+    context.chatMetadata.customSummary ??= {
+        summary: '',
+        batches: [],
+    };
+    const state = context.chatMetadata.customSummary;
+    if (!Array.isArray(state.batches)) {
+        state.batches = [];
+    }
+    return state;
+}
+
+function updateInjection() {
+    const state = getChatState();
+    $('#custom-summary-current').val(state.summary || '');
+    renderSummaryDebug();
+    setExtensionPrompt(
+        INJECT_ID,
+        settings.enabled && state.summary ? `<custom_summary>\n${state.summary}\n</custom_summary>` : '',
+        extension_prompt_types.IN_PROMPT,
+        0,
+        false,
+        settings.injectionRole,
+    );
+}
+
+function applyPromptExclusions() {
+    const { chat } = getContext();
+    if (!settings.enabled) {
+        if (restoreLegacyHiddenMessages(chat)) {
+            saveChatDebounced();
+        }
+    }
+
+    for (const message of chat) {
+        if (!message?.extra?.customSummaryExcluded) continue;
+        if (settings.enabled) {
+            message.extra[IGNORE_SYMBOL] = true;
+        } else {
+            delete message.extra[IGNORE_SYMBOL];
+        }
+    }
+}
+
+function restoreLegacyHiddenMessages(chat) {
+    let restored = false;
+    for (let index = 0; index < chat.length;) {
+        if (!chat[index]?.is_system) {
+            index++;
+            continue;
+        }
+
+        const start = index;
+        while (index < chat.length && chat[index]?.is_system) {
+            index++;
+        }
+
+        const block = chat.slice(start, index);
+        if (block.some(message => message?.is_user)) {
+            for (const message of block) {
+                if (message?.is_system) {
+                    message.is_system = false;
+                    restored = true;
+                }
+            }
+        }
+    }
+    return restored;
+}
+
+function temporarilyIgnoreChatMessages(chat, includedIndices = new Set()) {
+    const changed = [];
+    for (const [index, message] of chat.entries()) {
+        if (!message || includedIndices.has(index) || message.extra?.[IGNORE_SYMBOL]) {
+            continue;
+        }
+
+        const hadExtra = Object.hasOwn(message, 'extra');
+        const originalExtra = message.extra;
+        message.extra ??= {};
+        const extra = message.extra;
+        const hadIgnoreSymbol = Object.hasOwn(extra, IGNORE_SYMBOL);
+        const originalIgnoreValue = extra[IGNORE_SYMBOL];
+        extra[IGNORE_SYMBOL] = true;
+        changed.push({ message, extra, hadExtra, originalExtra, hadIgnoreSymbol, originalIgnoreValue });
+    }
+
+    return () => {
+        for (const { message, extra, hadExtra, originalExtra, hadIgnoreSymbol, originalIgnoreValue } of changed) {
+            if (hadIgnoreSymbol) {
+                extra[IGNORE_SYMBOL] = originalIgnoreValue;
+            } else {
+                delete extra[IGNORE_SYMBOL];
+            }
+
+            if (Reflect.ownKeys(extra).length === 0) {
+                if (hadExtra) {
+                    message.extra = originalExtra;
+                } else {
+                    delete message.extra;
+                }
+            }
+        }
+    };
+}
+
+function temporarilyIncludeSystemMessages(chat, includedIndices) {
+    const changed = [];
+    for (const index of includedIndices) {
+        const message = chat[index];
+        if (!message?.is_system) continue;
+        changed.push({ message, originalValue: message.is_system });
+        message.is_system = false;
+    }
+
+    return () => {
+        for (const { message, originalValue } of changed) {
+            message.is_system = originalValue;
+        }
+    };
+}
+
+function renderSummaryDebug() {
+    const context = getContext();
+    const state = getChatState();
+    const summarized = context.chat
+        .map((message, index) => ({ message, index }))
+        .filter(({ message }) => message?.extra?.customSummaryExcluded);
+    const nextIndices = getTargetIndices();
+    const status = nextIndices.length
+        ? t`Next batch: ${nextIndices.map(index => `#${index + 1}`).join(', ')} (${nextIndices.length} message(s)).`
+        : t`No eligible messages. Keeping the most recent ${Math.max(0, Number(settings.keepRecent) || 0)} turn(s) unsummarized.`;
+    $('#custom-summary-debug-status').text(
+        t`${summarized.length} message(s) summarized. ${status}`,
+    );
+
+    const batches = new Map();
+    for (const entry of summarized) {
+        const batchId = entry.message.extra.customSummaryBatchId
+            ?? `legacy-${entry.message.extra.customSummaryTimestamp ?? 'unknown'}`;
+        if (!batches.has(batchId)) batches.set(batchId, []);
+        batches.get(batchId).push(entry);
+    }
+
+    const list = $('#custom-summary-source-list').empty();
+    if (!batches.size) {
+        list.text(uiText('No source messages have been summarized in this chat.'));
+        return;
+    }
+
+    for (const [batchId, entries] of batches) {
+        const timestamp = entries[0].message.extra.customSummaryTimestamp;
+        const date = timestamp ? new Date(timestamp).toLocaleString() : uiText('Previously summarized');
+        const details = $('<details>');
+        const summary = $('<summary>').text(t`${date} - ${entries.length} message(s)`);
+        const messages = $('<ol>');
+        const batchResult = state.batches.find(batch => String(batch.id) === String(batchId));
+        if (batchResult?.summary) {
+            const result = $('<div>').addClass('custom-summary-batch-result');
+            result.append($('<strong>').text(uiText('New summary from this batch')));
+            result.append($('<pre>').text(batchResult.summary));
+            details.append(summary, result);
+        } else {
+            details.append(summary);
+        }
+
+        for (const { message, index } of entries) {
+            const speaker = message.name || uiText(message.is_user ? 'User' : 'Character');
+            const text = String(message.mes ?? '').replace(/\s+/g, ' ').trim();
+            const preview = text.length > 180 ? `${text.slice(0, 180)}...` : text;
+            messages.append($('<li>').text(`#${index + 1} ${speaker}: ${preview}`));
+        }
+        details.attr('data-summary-batch', String(batchId));
+        details.append(messages);
+        list.append(details);
+    }
+}
+
+function getTargetIndices(allAtOnce = false) {
+    const context = getContext();
+    const pending = context.chat
+        .map((message, index) => ({ message, index }))
+        .filter(({ message }) => message && !message.extra?.customSummaryExcluded && !message.extra?.[IGNORE_SYMBOL]);
+    const turns = [];
+    for (const entry of pending) {
+        if (entry.message.is_user || turns.length === 0) {
+            turns.push([]);
+        }
+        turns.at(-1).push(entry);
+    }
+
+    const keepRecent = Math.max(0, Number(settings.keepRecent) || 0);
+    const summarizableTurns = turns.slice(0, Math.max(0, turns.length - keepRecent));
+    if (allAtOnce) {
+        return summarizableTurns.flat().map(({ index }) => index);
+    }
+
+    const limit = Math.max(1, Number(settings.chunkSize) || 1);
+    const selected = [];
+    for (const turn of summarizableTurns) {
+        if (selected.length > 0 && selected.length + turn.length > limit) break;
+        selected.push(...turn);
+        if (selected.length >= limit) break;
+    }
+    return selected.map(({ index }) => index);
+}
+
+function cleanSummary(text) {
+    return String(text ?? '')
+        .replace(/<think>[\s\S]*?<\/think>/gi, '')
+        .replace(/<\|?thought_start\|?>[\s\S]*?<\|?thought_end\|?>/gi, '')
+        .trim();
+}
+
+async function generateSummaryQuietPrompt(options) {
+    const useAssistantOutputSequence = power_user.instruct.enabled && main_api !== 'openai';
+    const instruct = power_user.instruct;
+    const hadLastSystemSequence = Object.hasOwn(instruct, 'last_system_sequence');
+    const previousLastSystemSequence = instruct.last_system_sequence;
+    if (useAssistantOutputSequence) {
+        instruct.last_system_sequence = instruct.last_output_sequence || instruct.output_sequence;
+    }
+
+    const summaryOptions = {
+        ...options,
+        quietToLoud: false,
+    };
+    const assistantPrefill = oai_settings.chat_completion_source === chat_completion_sources.CLAUDE
+        ? substituteParams(oai_settings.assistant_prefill)
+        : '';
+    try {
+        if (!assistantPrefill) {
+            return await generateQuietPrompt(summaryOptions);
+        }
+
+        const quietPrompt = `${SUMMARY_REQUEST_MARKER}\n${options.quietPrompt}`;
+        const applyAssistantPrefill = (generateData) => {
+            if (generateData.type !== 'quiet'
+                || generateData.chat_completion_source !== chat_completion_sources.CLAUDE) {
+                return;
+            }
+
+            const requestContainsMarker = generateData.messages?.some(message => {
+                if (typeof message.content === 'string') {
+                    return message.content.includes(SUMMARY_REQUEST_MARKER);
+                }
+                return Array.isArray(message.content)
+                    && message.content.some(part => part.type === 'text'
+                        && typeof part.text === 'string'
+                        && part.text.includes(SUMMARY_REQUEST_MARKER));
+            });
+            if (requestContainsMarker) {
+                generateData.assistant_prefill = assistantPrefill;
+            }
+        };
+
+        eventSource.on(event_types.CHAT_COMPLETION_SETTINGS_READY, applyAssistantPrefill);
+        try {
+            return await generateQuietPrompt({ ...summaryOptions, quietPrompt });
+        } finally {
+            eventSource.removeListener(event_types.CHAT_COMPLETION_SETTINGS_READY, applyAssistantPrefill);
+        }
+    } finally {
+        if (useAssistantOutputSequence) {
+            if (hadLastSystemSequence) {
+                instruct.last_system_sequence = previousLastSystemSequence;
+            } else {
+                delete instruct.last_system_sequence;
+            }
+        }
+    }
+}
+
+async function compactSummaryText(summary, expectedContext, state, preset) {
+    const initialContext = getContext();
+    if (initialContext.chat !== expectedContext.chat
+        || initialContext.chatMetadata !== expectedContext.chatMetadata
+        || state.summary !== summary) {
+        throw new Error('The chat or summary changed before compaction started.');
+    }
+
+    const restoreTemporarilyIgnored = temporarilyIgnoreChatMessages(expectedContext.chat);
+    try {
+        setExtensionPrompt(
+            INJECT_ID,
+            '',
+            extension_prompt_types.IN_PROMPT,
+            0,
+            false,
+            settings.injectionRole,
+        );
+
+        const prompt = [
+            'You are compacting an existing factual summary, not summarizing chat messages.',
+            '',
+            preset.compact,
+            '',
+            'Use only facts present in the complete summary below. Preserve the important established facts, changes, relationships, and current state. Do not invent, infer, or add facts.',
+            settings.compactAfterTokens > 0
+                ? `Aim to keep the result below ${settings.compactAfterTokens} tokens.`
+                : '',
+            '',
+            'Return only the compacted factual summary in the same language as the supplied summary.',
+            '',
+            `<current_summary>\n${summary}\n</current_summary>`,
+        ].join('\n');
+        const compactedSummary = cleanSummary(await generateSummaryQuietPrompt({
+            quietPrompt: prompt,
+            responseLength: Number(settings.responseLength) > 0 ? Number(settings.responseLength) : null,
+        }));
+
+        if (!compactedSummary) {
+            throw new Error('The model returned an empty compacted summary.');
+        }
+
+        const currentContext = getContext();
+        if (currentContext.chat !== expectedContext.chat
+            || currentContext.chatMetadata !== expectedContext.chatMetadata
+            || state.summary !== summary) {
+            throw new Error('The chat or summary changed during compaction; the result was discarded.');
+        }
+
+        return compactedSummary;
+    } finally {
+        restoreTemporarilyIgnored();
+    }
+}
+
+async function summarize({ allAtOnce = false, forcedIndices = [] } = {}) {
+    if (!settings.enabled) {
+        toastr.info(uiText('Enable the summary feature to run summarization.'), uiText(EXTENSION_TITLE));
+        return '';
+    }
+    if (summarizing) return '';
+    const initialContext = getContext();
+    if (!initialContext.chat?.length) return '';
+
+    const preset = settings.presets[settings.activePreset];
+    if (!preset) {
+        toastr.error(uiText('Select a valid summary preset.'), uiText(EXTENSION_TITLE));
+        return '';
+    }
+
+    const toast = toastr.info(uiText('Summarizing chat history...'), uiText(EXTENSION_TITLE), { timeOut: 0, extendedTimeOut: 0 });
+    summarizing = true;
+    let totalSummarized = 0;
+    let batchCount = 0;
+    let latestSummary = '';
+    const remainingForcedIndices = new Set(forcedIndices);
+
+    try {
+        while (true) {
+            const context = getContext();
+            if (context.chat !== initialContext.chat || context.chatMetadata !== initialContext.chatMetadata) {
+                console.warn('Chat changed during summarization; stopping the remaining batches.');
+                break;
+            }
+
+            const state = getChatState();
+            const chat = context.chat;
+            const chatMetadata = context.chatMetadata;
+            const indices = allAtOnce
+                ? [...new Set([...getTargetIndices(true), ...remainingForcedIndices])]
+                    .filter(index => Number.isInteger(index) && index >= 0 && index < chat.length)
+                    .sort((a, b) => a - b)
+                : getTargetIndices();
+            if (!indices.length) break;
+
+            const targetIndices = new Set(indices);
+            const targetMessages = indices.map(index => chat[index]);
+            const originalSummary = state.summary || '';
+            const prompt = [
+                preset.system,
+                // '',
+                // 'The existing summary is not included in this request.',
+                '',
+                preset.merge,
+                // '',
+                // 'Do not summarize the generation-level system prompt. Use only selected chat-history messages as source material, including system-flagged entries in the chat history.',
+                // '',
+                // 'Summarize only the selected unsummarized messages. Produce a factual summary based only on those messages.',
+                // '',
+                // 'Do not rewrite, continue, or reproduce any previous summary. Return only the new summary for these messages.',
+                '',
+                preset.output,
+            ].join('\n');
+
+            const restoreTemporarilyIgnored = temporarilyIgnoreChatMessages(chat, targetIndices);
+            const restoreSystemMessages = temporarilyIncludeSystemMessages(chat, targetIndices);
+            let batchSummary;
+            try {
+                setExtensionPrompt(
+                    INJECT_ID,
+                    settings.enabled && state.summary ? `<custom_summary>\n${state.summary}\n</custom_summary>` : '',
+                    extension_prompt_types.IN_PROMPT,
+                    0,
+                    false,
+                    settings.injectionRole,
+                );
+
+                batchSummary = cleanSummary(await generateSummaryQuietPrompt({
+                    quietPrompt: prompt,
+                    responseLength: Number(settings.responseLength) > 0 ? Number(settings.responseLength) : null,
+                }));
+            } finally {
+                restoreSystemMessages();
+                restoreTemporarilyIgnored();
+            }
+
+            if (!batchSummary) {
+                toastr.warning(uiText('The model returned an empty summary. Remaining messages were not summarized.'), uiText(EXTENSION_TITLE));
+                break;
+            }
+
+            const currentContext = getContext();
+            if (currentContext.chat !== chat || currentContext.chatMetadata !== chatMetadata
+                || state.summary !== originalSummary
+                || indices.some((index, offset) => chat[index] !== targetMessages[offset])) {
+                console.warn('Chat changed during summarization; discarding the generated batch.');
+                break;
+            }
+
+            const batchId = Date.now();
+            for (const index of indices) {
+                const message = chat[index];
+                message.extra ??= {};
+                message.extra.customSummaryPreviousIsSystem = Boolean(message.is_system);
+                message.extra.customSummaryExcluded = true;
+                message.extra.customSummaryBatchId = batchId;
+                message.extra.customSummaryTimestamp = batchId;
+                message.extra[IGNORE_SYMBOL] = true;
+            }
+            for (const index of indices) {
+                remainingForcedIndices.delete(index);
+            }
+
+            state.summary = [originalSummary, batchSummary].filter(Boolean).join('\n');
+            state.batches.push({
+                id: batchId,
+                timestamp: batchId,
+                indices: [...indices],
+                summary: batchSummary,
+            });
+            saveChatDebounced();
+            totalSummarized += indices.length;
+            batchCount++;
+            latestSummary = state.summary;
+            $('#custom-summary-debug-status').text(allAtOnce
+                ? t`Processed ${totalSummarized} message(s) in a single request.`
+                : t`Processed ${totalSummarized} message(s) in ${batchCount} batch(es); continuing through eligible history...`);
+
+            if (settings.compactAfterTokens > 0) {
+                const summaryTokens = await getTokenCountAsync(state.summary);
+                if (summaryTokens > settings.compactAfterTokens) {
+                    $('#custom-summary-debug-status').text(
+                        t`Summary is ${summaryTokens} tokens; compacting to stay under ${settings.compactAfterTokens} tokens...`,
+                    );
+                    const compactedSummary = await compactSummaryText(state.summary, context, state, preset);
+                    const compactedTokens = await getTokenCountAsync(compactedSummary);
+                    state.summary = compactedSummary;
+                    latestSummary = state.summary;
+                    saveChatDebounced();
+                    if (compactedTokens > settings.compactAfterTokens) {
+                        toastr.warning(
+                            t`Compacted summary is still ${compactedTokens} tokens, above the ${settings.compactAfterTokens}-token threshold.`,
+                            uiText(EXTENSION_TITLE),
+                        );
+                    }
+                }
+            }
+            if (allAtOnce) break;
+        }
+
+        if (totalSummarized) {
+            toastr.success(
+                allAtOnce
+                    ? t`Summarized ${totalSummarized} message(s) in one request.`
+                    : t`Summarized ${totalSummarized} message(s) in ${batchCount} batch(es).`,
+                uiText(EXTENSION_TITLE),
+            );
+        }
+        return latestSummary;
+    } catch (error) {
+        console.error(error);
+        toastr.error(String(error), uiText(EXTENSION_TITLE));
+        return '';
+    } finally {
+        updateInjection();
+        summarizing = false;
+        toastr.clear(toast);
+    }
+}
+
+async function compactSummaryManually() {
+    if (!settings.enabled) {
+        toastr.info(uiText('Enable the summary feature to compact the summary.'), uiText(EXTENSION_TITLE));
+        return;
+    }
+    if (summarizing) {
+        toastr.info(uiText('Wait for the current summary request to finish.'), uiText(EXTENSION_TITLE));
+        return;
+    }
+
+    const context = getContext();
+    const state = getChatState();
+    const summary = state.summary || '';
+    if (!summary) {
+        toastr.info(uiText('There is no summary to compact.'), uiText(EXTENSION_TITLE));
+        return;
+    }
+
+    const preset = settings.presets[settings.activePreset];
+    if (!preset) {
+        toastr.error(uiText('Select a valid summary preset.'), uiText(EXTENSION_TITLE));
+        return;
+    }
+
+    summarizing = true;
+    const toast = toastr.info(uiText('Compacting the current summary...'), uiText(EXTENSION_TITLE), { timeOut: 0, extendedTimeOut: 0 });
+    try {
+        const inputTokens = await getTokenCountAsync(summary);
+        const compactedSummary = await compactSummaryText(summary, context, state, preset);
+        const outputTokens = await getTokenCountAsync(compactedSummary);
+        state.summary = compactedSummary;
+        saveChatDebounced();
+        toastr.success(
+            t`Compacted summary from ${inputTokens} to ${outputTokens} tokens. Batch results remain available below.`,
+            uiText(EXTENSION_TITLE),
+        );
+    } catch (error) {
+        console.error(error);
+        toastr.error(String(error), uiText(EXTENSION_TITLE));
+    } finally {
+        updateInjection();
+        summarizing = false;
+        toastr.clear(toast);
+    }
+}
+
+async function onChatEvent() {
+    if (!settings.enabled || summarizing) return;
+    applyPromptExclusions();
+    renderSummaryDebug();
+    if (!getTargetIndices().length) return;
+    await summarize();
+}
+
+async function resetAndResummarize() {
+    if (!settings.enabled) {
+        toastr.info(uiText('Enable the summary feature to reset and resummarize.'), uiText(EXTENSION_TITLE));
+        return;
+    }
+    if (summarizing) {
+        toastr.info(uiText('Wait for the current summary request to finish.'), uiText(EXTENSION_TITLE));
+        return;
+    }
+
+    const confirmed = await Popup.show.confirm(
+        uiText('Reset and summarize from the beginning?'),
+        uiText('This clears the current summary and re-enables its source messages. History older than the configured recent turns is sent in one request. Very long chats may exceed the model context limit.'),
+    );
+    if (!confirmed) return;
+
+    const context = getContext();
+    const state = getChatState();
+    restoreLegacyHiddenMessages(context.chat);
+    const batchSourceIndices = new Set(state.batches.flatMap(batch => Array.isArray(batch?.indices) ? batch.indices : []));
+    const forcedIndices = new Set();
+    for (const [index, message] of context.chat.entries()) {
+        if (!message) continue;
+        const extra = message.extra ?? {};
+        const hasSummaryMarker = (
+            extra.customSummaryExcluded
+            || Object.hasOwn(extra, 'customSummaryPreviousIsSystem')
+            || Object.hasOwn(extra, 'customSummaryBatchId')
+            || Object.hasOwn(extra, 'customSummaryTimestamp')
+        );
+        const isBatchSource = batchSourceIndices.has(index);
+        if (!hasSummaryMarker && !isBatchSource) continue;
+
+        forcedIndices.add(index);
+        if (Object.hasOwn(extra, 'customSummaryPreviousIsSystem')) {
+            message.is_system = Boolean(extra.customSummaryPreviousIsSystem);
+        } else if (hasSummaryMarker) {
+            message.is_system = false;
+        }
+        message.extra ??= {};
+        const messageExtra = message.extra;
+
+        delete messageExtra[IGNORE_SYMBOL];
+        delete messageExtra.customSummaryExcluded;
+        delete messageExtra.customSummaryPreviousIsSystem;
+        delete messageExtra.customSummaryBatchId;
+        delete messageExtra.customSummaryTimestamp;
+    }
+
+    state.summary = '';
+    state.batches = [];
+    saveChatDebounced();
+    updateInjection();
+    toastr.info(
+        uiText('Summary reset. Reprocessing eligible history from the beginning in one request.'),
+        uiText(EXTENSION_TITLE),
+    );
+    await summarize({ allAtOnce: true, forcedIndices: [...forcedIndices] });
+}
+
+function renderPresetOptions() {
+    const select = $('#custom-summary-preset');
+    select.empty();
+    for (const name of Object.keys(settings.presets)) {
+        select.append(new Option(uiText(PRESET_LABELS[name] ?? name), name));
+    }
+    select.val(settings.activePreset);
+    updatePresetActions();
+}
+
+function updatePresetActions() {
+    const isBuiltIn = Object.hasOwn(DEFAULT_PRESETS, settings.activePreset);
+    $('#custom-summary-preset-delete')
+        .toggleClass('custom-summary-action-disabled', isBuiltIn)
+        .attr('aria-disabled', String(isBuiltIn))
+        .attr('title', isBuiltIn
+            ? uiText('Built-in presets cannot be deleted.')
+            : uiText('Delete this custom preset.'));
+    $('#custom-summary-preset-reset')
+        .toggleClass('custom-summary-action-disabled', !isBuiltIn)
+        .attr('aria-disabled', String(!isBuiltIn))
+        .attr('title', isBuiltIn
+            ? uiText('Restore this built-in preset to its defaults.')
+            : uiText('Available for built-in presets only.'));
+}
+
+function loadPresetIntoFields() {
+    const preset = settings.presets[settings.activePreset];
+    if (!preset) return;
+    $('#custom-summary-preset-system').val(preset.system);
+    $('#custom-summary-preset-merge').val(preset.merge);
+    $('#custom-summary-preset-output').val(preset.output);
+    $('#custom-summary-preset-compact').val(preset.compact);
+}
+
+function savePresetFromFields() {
+    const preset = settings.presets[settings.activePreset];
+    if (!preset) return;
+    preset.system = $('#custom-summary-preset-system').val();
+    preset.merge = $('#custom-summary-preset-merge').val();
+    preset.output = $('#custom-summary-preset-output').val();
+    preset.compact = $('#custom-summary-preset-compact').val();
+    saveSettingsDebounced();
+}
+
+function setupSettings() {
+    $('#custom-summary-enabled').prop('checked', settings.enabled);
+    $('#custom-summary-chunk-size').val(settings.chunkSize);
+    $('#custom-summary-keep-recent').val(settings.keepRecent);
+    $('#custom-summary-compact-after-tokens').val(settings.compactAfterTokens);
+    $('#custom-summary-response-length').val(settings.responseLength);
+    $('#custom-summary-injection-role').val(String(settings.injectionRole));
+    renderPresetOptions();
+    loadPresetIntoFields();
+
+    $('#custom-summary-enabled').on('input', function () {
+        if (summarizing) {
+            $(this).prop('checked', settings.enabled);
+            toastr.info(uiText('Wait for the current summary request to finish.'), uiText(EXTENSION_TITLE));
+            return;
+        }
+        settings.enabled = $(this).prop('checked');
+        saveSettingsDebounced();
+        applyPromptExclusions();
+        updateInjection();
+    });
+
+    for (const [id, key] of [
+        ['#custom-summary-chunk-size', 'chunkSize'],
+        ['#custom-summary-keep-recent', 'keepRecent'],
+        ['#custom-summary-compact-after-tokens', 'compactAfterTokens'],
+        ['#custom-summary-response-length', 'responseLength'],
+    ]) {
+        $(id).on('input', function () {
+            settings[key] = Number($(this).val());
+            saveSettingsDebounced();
+            updateInjection();
+        });
+    }
+
+    $('#custom-summary-injection-role').on('change', function () {
+        settings.injectionRole = Number($(this).val());
+        saveSettingsDebounced();
+        updateInjection();
+    });
+
+    $('#custom-summary-preset').on('change', function () {
+        settings.activePreset = $(this).val();
+        saveSettingsDebounced();
+        loadPresetIntoFields();
+        updatePresetActions();
+    });
+
+    for (const id of [
+        '#custom-summary-preset-system',
+        '#custom-summary-preset-merge',
+        '#custom-summary-preset-output',
+        '#custom-summary-preset-compact',
+    ]) {
+        $(id).on('input', savePresetFromFields);
+    }
+
+    $('#custom-summary-preset-add').on('click', () => {
+        const name = String($('#custom-summary-preset-name').val() ?? '').trim();
+        if (!name) {
+            toastr.warning(uiText('Enter a preset name.'), uiText(EXTENSION_TITLE));
+            return;
+        }
+        if (settings.presets[name]) {
+            toastr.warning(uiText('A preset with this name already exists.'), uiText(EXTENSION_TITLE));
+            return;
+        }
+        settings.presets[name] = {
+            ...DEFAULT_PRESETS['단순 사실 목록'],
+        };
+        settings.activePreset = name;
+        saveSettingsDebounced();
+        renderPresetOptions();
+        loadPresetIntoFields();
+        $('#custom-summary-preset-name').val('');
+    });
+
+    $('#custom-summary-preset-delete').on('click', () => {
+        if (Object.hasOwn(DEFAULT_PRESETS, settings.activePreset)) {
+            toastr.warning(
+                uiText('Built-in presets cannot be deleted. Use Reset built-in to restore the default instructions.'),
+                uiText(EXTENSION_TITLE),
+            );
+            return;
+        }
+        if (Object.keys(settings.presets).length <= 1) {
+            toastr.warning(uiText('At least one preset is required.'), uiText(EXTENSION_TITLE));
+            return;
+        }
+        delete settings.presets[settings.activePreset];
+        settings.activePreset = Object.keys(settings.presets)[0];
+        saveSettingsDebounced();
+        renderPresetOptions();
+        loadPresetIntoFields();
+    });
+
+    $('#custom-summary-preset-reset').on('click', () => {
+        const preset = settings.activePreset;
+        if (!Object.hasOwn(DEFAULT_PRESETS, preset)) {
+            toastr.info(
+                uiText('Reset is available for built-in presets only.'),
+                uiText(EXTENSION_TITLE),
+            );
+            return;
+        }
+        settings.presets[preset] = structuredClone(DEFAULT_PRESETS[preset]);
+        saveSettingsDebounced();
+        loadPresetIntoFields();
+    });
+
+    $('#custom-summary-now').on('click', async () => {
+        await summarize();
+    });
+
+    $('#custom-summary-compact-now').on('click', compactSummaryManually);
+    $('#custom-summary-reset').on('click', resetAndResummarize);
+}
+
+async function addSettingsUI() {
+    const container = $('<div id="custom-summary-container" class="extension_container"></div>');
+    container.html(`
+        <div class="inline-drawer">
+            <div class="inline-drawer-toggle inline-drawer-header">
+                <b>${uiText(EXTENSION_TITLE)}</b>
+                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+            </div>
+            <div class="inline-drawer-content">
+                <label class="checkbox_label flex-container alignItemsCenter">
+                    <input id="custom-summary-enabled" type="checkbox">
+                    <span>${uiText('Enable summary feature')}</span>
+                </label>
+                <label for="custom-summary-current">${uiText('Current chat summary')}</label>
+                <textarea id="custom-summary-current" class="text_pole textarea_compact" rows="8" readonly placeholder="${uiText('No summary has been generated for this chat yet.')}"></textarea>
+                <div id="custom-summary-debug-status" class="custom-summary-debug-status"></div>
+                <details id="custom-summary-source-details">
+                    <summary>${uiText('Summarized source messages')}</summary>
+                    <div id="custom-summary-source-list"></div>
+                </details>
+                <div class="custom-summary-grid">
+                    <label for="custom-summary-chunk-size">${uiText('Messages per batch (keeps turns together)')}</label>
+                    <input id="custom-summary-chunk-size" class="text_pole" type="number" min="1" max="500">
+                    <label for="custom-summary-keep-recent">${uiText('Recent turns to keep unsummarized')}</label>
+                    <input id="custom-summary-keep-recent" class="text_pole" type="number" min="0" max="500">
+                    <label for="custom-summary-compact-after-tokens">${uiText('Automatically compact above (tokens, 0 = off)')}</label>
+                    <input id="custom-summary-compact-after-tokens" class="text_pole" type="number" min="0" max="1000000">
+                    <label for="custom-summary-response-length">${uiText('Summary response limit (tokens, 0 = default)')}</label>
+                    <input id="custom-summary-response-length" class="text_pole" type="number" min="0" max="32768">
+                    <label for="custom-summary-injection-role">${uiText('Summary injection role')}</label>
+                    <select id="custom-summary-injection-role" class="text_pole">
+                        <option value="0">${uiText('System')}</option>
+                        <option value="1">${uiText('User')}</option>
+                        <option value="2">${uiText('Assistant')}</option>
+                    </select>
+                </div>
+                <hr>
+                <label for="custom-summary-preset">${uiText('Prompt preset')}</label>
+                <select id="custom-summary-preset" class="text_pole"></select>
+                <div class="custom-summary-preset-actions">
+                    <input id="custom-summary-preset-name" class="text_pole" type="text" placeholder="${uiText('New preset name')}">
+                    <div id="custom-summary-preset-add" class="menu_button">${uiText('Add')}</div>
+                    <div id="custom-summary-preset-delete" class="menu_button">${uiText('Delete')}</div>
+                    <div id="custom-summary-preset-reset" class="menu_button">${uiText('Reset built-in')}</div>
+                </div>
+                <label for="custom-summary-preset-system">${uiText('System instruction')}</label>
+                <textarea id="custom-summary-preset-system" class="text_pole textarea_compact" rows="3"></textarea>
+                <label for="custom-summary-preset-merge">${uiText('Batch summary instruction')}</label>
+                <textarea id="custom-summary-preset-merge" class="text_pole textarea_compact" rows="4"></textarea>
+                <label for="custom-summary-preset-output">${uiText('Output instruction')}</label>
+                <textarea id="custom-summary-preset-output" class="text_pole textarea_compact" rows="3"></textarea>
+                <label for="custom-summary-preset-compact">${uiText('Compaction instruction')}</label>
+                <textarea id="custom-summary-preset-compact" class="text_pole textarea_compact" rows="3"></textarea>
+                <div id="custom-summary-compact-now" class="menu_button">
+                    <i class="fa-solid fa-compress"></i>
+                    ${uiText('Compact current summary now')}
+                </div>
+                <div id="custom-summary-now" class="menu_button custom-summary-now">
+                    <i class="fa-solid fa-wand-magic-sparkles"></i>
+                    ${uiText('Summarize now')}
+                </div>
+                <div id="custom-summary-reset" class="menu_button custom-summary-reset">
+                    <i class="fa-solid fa-rotate-left"></i>
+                    ${uiText('Reset and resummarize from the beginning')}
+                </div>
+            </div>
+        </div>
+    `);
+
+    $('#extensions_settings2').append(container);
+    setupSettings();
+}
+
+export async function init() {
+    if (initialized) return;
+    initialized = true;
+    registerLocaleData();
+    normalizeSettings();
+    await addSettingsUI();
+    applyPromptExclusions();
+    updateInjection();
+
+    eventSource.on(event_types.CHAT_CHANGED, () => {
+        applyPromptExclusions();
+        updateInjection();
+    });
+    eventSource.on(event_types.GENERATION_ENDED, onChatEvent);
+    eventSource.on(event_types.MESSAGE_EDITED, onChatEvent);
+    eventSource.on(event_types.MESSAGE_UPDATED, onChatEvent);
+    eventSource.on(event_types.MESSAGE_DELETED, onChatEvent);
+    eventSource.on(event_types.MESSAGE_SWIPED, onChatEvent);
+}

@@ -100,6 +100,9 @@ const KOREAN_TRANSLATIONS = {
     'Compact current summary now': '현재 요약 압축',
     'Summarize now': '지금 요약',
     'Reset and resummarize from the beginning': '초기화 후 처음부터 다시 요약',
+    'Summarized': '요약됨',
+    'Summarized (${0}) - excluded from chat context': '요약됨 (${0}) - 대화 문맥에서 원문 제외',
+    'Summarized - excluded from chat context': '요약됨 - 대화 문맥에서 원문 제외',
 };
 
 function registerLocaleData() {
@@ -132,18 +135,18 @@ Strict Output Format:
 Use Korean telegraphic noun-ending style (개조식: "~함", "~요구"). Return ONLY the bullet list for the NEW messages without tags or extra text.`,
         merge: '',
         output: '',
-        compact: `Compress the existing summary above into a shorter, higher-density factual list without losing critical state information.
+        compact: `Reorganize and refine the existing summary above into a cohesive, detailed record WITHOUT losing any facts, events, dialogue, or context.
 
 Rules:
-- Remove trivial, transient physical actions (e.g., turning head, sipping a drink) unless they directly affect the plot or current state.
-- Retain ONLY major actions, key decisions, current locations, possessions, explicit relationship shifts, and unresolved conflicts.
-- Merge all remaining facts per speaker into ONE ultra-compressed bullet point separated by semicolons (;).
-- Do not infer emotions or motives.
+- Preserve ALL information from the existing summary: every physical action, spoken statement, verbatim quote ("..."), item, location, emotional shift, and cause-and-effect relationship must remain intact.
+- Do NOT omit, skip, or generalize specific details in the name of brevity. Treat this as lossless consolidation, not reduction.
+- Only eliminate exact duplicate sentences and merge scattered entries of the same speaker into a single chronological flow separated by semicolons (;).
+- Keep EVERY speaker/character present in the existing summary.
 
 Strict Output Format:
-- [Speaker Name]: [essential fact 1]; [essential fact 2]
+- [Speaker Name]: [all preserved actions, context, and dialogue points separated by semicolons]
 
-Use Korean telegraphic noun-ending style (개조식: "~함", "~요구"). Return ONLY the bullet list without tags or extra text.`,
+Use clear, detailed Korean clauses (preserving any existing verbatim quotes). Return ONLY the bullet list without tags or extra text.`,
     },
     '대사 원문 + 지문 요약': {
         system: `Summarize the narrative actions while preserving key verbatim dialogue from ONLY the NEW messages/turns that have not been summarized yet in chronological order.
@@ -163,17 +166,18 @@ Strict Output Format:
 Write in Korean. Return ONLY the bullet list without tags or extra text.`,
         merge: '',
         output: '',
-        compact: `Condense the existing summary above while keeping the most impactful verbatim dialogue quotes.
+        compact: `Reorganize and refine the existing summary above into a cohesive, detailed record WITHOUT losing any facts, events, dialogue, or context.
 
 Rules:
-- Cut minor or repetitive physical actions, keeping only pivotal actions and current positioning.
-- Select and keep ONLY the most defining or plot-relevant verbatim quotes ("...") that capture the speaker's core intent and tone; drop filler dialogue.
-- Consolidate everything per speaker into ONE compact bullet point separated by semicolons (;).
+- Preserve ALL information from the existing summary: every physical action, spoken statement, verbatim quote ("..."), item, location, emotional shift, and cause-and-effect relationship must remain intact.
+- Do NOT omit, skip, or generalize specific details in the name of brevity. Treat this as lossless consolidation, not reduction.
+- Only eliminate exact duplicate sentences and merge scattered entries of the same speaker into a single chronological flow separated by semicolons (;).
+- Keep EVERY speaker/character present in the existing summary.
 
 Strict Output Format:
-- [Speaker Name]: [pivotal action]; "[key verbatim quote]"
+- [Speaker Name]: [all preserved actions, context, and dialogue points separated by semicolons]
 
-Write in Korean telegraphic style for actions. Return ONLY the bullet list without tags or extra text.`,
+Use clear, detailed Korean clauses (preserving any existing verbatim quotes). Return ONLY the bullet list without tags or extra text.`,
     },
     '대사와 지문 상세 요약': {
         system: `Provide a detailed summary of the actions, descriptions, and dialogue from ONLY the NEW messages/turns that have not been summarized yet in chronological order.
@@ -193,17 +197,18 @@ Strict Output Format:
 Use clear, descriptive Korean prose or concise clauses. Return ONLY the bullet list without tags or extra text.`,
         merge: '',
         output: '',
-        compact: `Condense the detailed summary above into a tighter, cohesive overview without losing narrative context or character attitudes.
+        compact: `Reorganize and refine the existing summary above into a cohesive, detailed record WITHOUT losing any facts, events, dialogue, or context.
 
 Rules:
-- Eliminate redundant descriptions, repeated gestures, and overlapping emotional cues.
-- Synthesize consecutive actions and dialogue points into unified, dense clauses while preserving key nuances, relationship dynamics, and unresolved tensions.
-- Keep all details for each speaker merged into ONE bullet point separated by semicolons (;).
+- Preserve ALL information from the existing summary: every physical action, spoken statement, verbatim quote ("..."), item, location, emotional shift, and cause-and-effect relationship must remain intact.
+- Do NOT omit, skip, or generalize specific details in the name of brevity. Treat this as lossless consolidation, not reduction.
+- Only eliminate exact duplicate sentences and merge scattered entries of the same speaker into a single chronological flow separated by semicolons (;).
+- Keep EVERY speaker/character present in the existing summary.
 
 Strict Output Format:
-- [Speaker Name]: [synthesized key actions and attitude]; [core summary of spoken points and context]
+- [Speaker Name]: [all preserved actions, context, and dialogue points separated by semicolons]
 
-Use clear, concise Korean clauses. Return ONLY the bullet list without tags or extra text.`,
+Use clear, detailed Korean clauses (preserving any existing verbatim quotes). Return ONLY the bullet list without tags or extra text.`,
     },
 };
 
@@ -296,10 +301,55 @@ function getChatState() {
     return state;
 }
 
+function updateChatMessageIndicators() {
+    const context = getContext();
+    const chat = context.chat ?? [];
+    const label = uiText('Summarized');
+
+    $('#chat .mes').each((_, element) => {
+        const mesElement = $(element);
+        const mesId = Number(mesElement.attr('mesid'));
+        const message = Number.isInteger(mesId) ? chat[mesId] : null;
+        const isSummarized = Boolean(settings?.enabled && message?.extra?.incrementalSummaryExcluded);
+
+        mesElement.toggleClass('incremental-summary-summarized', isSummarized);
+        const existingBadge = mesElement.find('.incremental-summary-badge');
+
+        if (!isSummarized) {
+            existingBadge.remove();
+            return;
+        }
+
+        const timestamp = message.extra.incrementalSummaryTimestamp;
+        const tooltip = timestamp
+            ? t`Summarized (${new Date(timestamp).toLocaleString()}) - excluded from chat context`
+            : uiText('Summarized - excluded from chat context');
+
+        if (existingBadge.length) {
+            existingBadge.attr('title', tooltip);
+            return;
+        }
+
+        const badge = $('<span>')
+            .addClass('incremental-summary-badge')
+            .attr('title', tooltip)
+            .append($('<i>').addClass('fa-solid fa-compress'))
+            .append($('<span>').text(label));
+
+        const headerContainer = mesElement.find('.ch_name .alignItemsBaseline').first();
+        if (headerContainer.length) {
+            headerContainer.append(badge);
+        } else {
+            mesElement.find('.ch_name').first().append(badge);
+        }
+    });
+}
+
 function updateInjection() {
     const state = getChatState();
     $('#incremental-summary-current').val(state.summary || '');
     renderSummaryDebug();
+    updateChatMessageIndicators();
     setExtensionPrompt(
         INJECT_ID,
         settings.enabled && state.summary ? `<recap>\n${state.summary}\n</recap>` : '',
@@ -858,6 +908,7 @@ async function onChatEvent() {
     if (!settings.enabled || summarizing) return;
     applyPromptExclusions();
     renderSummaryDebug();
+    updateChatMessageIndicators();
     if (!getTargetIndices().length) return;
     await summarize();
 }
@@ -1193,4 +1244,7 @@ export async function init() {
     eventSource.on(event_types.MESSAGE_UPDATED, onChatEvent);
     eventSource.on(event_types.MESSAGE_DELETED, onChatEvent);
     eventSource.on(event_types.MESSAGE_SWIPED, onChatEvent);
+    eventSource.on(event_types.USER_MESSAGE_RENDERED, updateChatMessageIndicators);
+    eventSource.on(event_types.CHARACTER_MESSAGE_RENDERED, updateChatMessageIndicators);
+    eventSource.on(event_types.MORE_MESSAGES_LOADED, updateChatMessageIndicators);
 }

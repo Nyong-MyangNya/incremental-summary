@@ -86,3 +86,34 @@
     width: fit-content;
     margin-top: 6px;
 }
+
+#chat .mes.incremental-summary-summarized {
+    border-left: 3px solid rgba(96, 165, 250, 0.7);
+}
+
+#chat .mes.incremental-summary-summarized .mes_text {
+    opacity: 0.72;
+    transition: opacity 0.15s ease;
+}
+
+#chat .mes.incremental-summary-summarized:hover .mes_text {
+    opacity: 0.92;
+}
+
+.incremental-summary-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: 6px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid rgba(96, 165, 250, 0.55);
+    background: rgba(96, 165, 250, 0.15);
+    color: inherit;
+    font-size: 0.72em;
+    font-weight: 600;
+    line-height: 1.3;
+    white-space: nowrap;
+    vertical-align: baseline;
+    opacity: 0.9;
+}

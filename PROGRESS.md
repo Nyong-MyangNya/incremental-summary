@@ -59,5 +59,6 @@
   - `ANALYSIS.md` 및 `PROGRESS.md` 생성.
   - **TASK-09 구현**: `resummarizeTurnsPerBatch` 설정(`0`이면 기존처럼 한 번에 요약, `N > 0`이면 `N`턴 단위로 점진적 재요약) 추가 (`index.js` 설정 UI/정규화/번역/`getTargetTurns`/`summarize`/`resetAndResummarize`).
   - **배치 진행 중 UI 실시간 갱신**: 분할 요약/재요약 실행 중 각 배치가 끝날 때마다 `updateInjection()`을 호출해 현재 요약본과 `요약된 원본 메시지` 목록을 즉시 반영하고, 열려 있던 배치 `<details>` 상태를 유지하도록 개선.
+  - **채팅창 메시지 시각적 상태 표시**: `updateChatMessageIndicators()` 및 CSS(`.incremental-summary-summarized`, `.incremental-summary-badge`) 추가. 요약되어 원문이 제외된 메시지에 좌측 강조선·텍스트 투명도 구분 및 `요약됨` 배지(요약 시각 툴팁 포함) 표시. `USER_MESSAGE_RENDERED`, `CHARACTER_MESSAGE_RENDERED`, `MORE_MESSAGES_LOADED`, `CHAT_CHANGED` 및 배치 완료 시 자동 동기화.
 - **다음 예정**:
   - Phase 1~2 설계 방향 확정 후 `TASK-01`부터 순차 수정 진행.

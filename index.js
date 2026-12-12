@@ -62,6 +62,8 @@ const KOREAN_TRANSLATIONS = {
     'Reset and summarize from the beginning?': '초기화 후 처음부터 다시 요약할까요?',
     'This clears the current summary and re-enables its source messages. History older than the configured recent turns is sent in one request. Very long chats may exceed the model context limit.': '현재 요약을 지우고 원본 메시지를 다시 활성화합니다. 설정된 최근 대화 턴을 제외한 기록을 한 번의 요청으로 보냅니다. 채팅이 너무 길면 모델의 컨텍스트 한도를 초과할 수 있습니다.',
     'Summary reset. Reprocessing eligible history from the beginning in one request.': '요약을 초기화했습니다. 요약 가능한 기록을 처음부터 한 번의 요청으로 다시 처리합니다.',
+    'This clears the current summary and re-enables its source messages. Eligible history will be resummarized incrementally in batches of ${0} turn(s).': '현재 요약을 지우고 원본 메시지를 다시 활성화합니다. 요약 가능한 기록을 ${0}턴 단위로 나누어 처음부터 점진적으로 다시 요약합니다.',
+    'Summary reset. Reprocessing eligible history in batches of ${0} turn(s)...': '요약을 초기화했습니다. 요약 가능한 기록을 ${0}턴 단위로 처음부터 다시 처리합니다...',
     'Built-in presets cannot be deleted.': '기본 프리셋은 삭제할 수 없습니다.',
     'Delete this custom preset.': '이 사용자 프리셋을 삭제합니다.',
     'Restore this built-in preset to its defaults.': '기본 프리셋을 초기 상태로 되돌립니다.',
@@ -82,6 +84,7 @@ const KOREAN_TRANSLATIONS = {
     'Recent turns to keep unsummarized': '요약하지 않고 유지할 최근 대화 턴 수',
     'Automatically compact above (tokens, 0 = off)': '다음 토큰 수 초과 시 자동 압축 (0 = 사용 안 함)',
     'Summary response limit (tokens, 0 = default)': '요약 응답 한도 (토큰, 0 = 기본값)',
+    'Turns per batch on reset (0 = all at once)': '초기화 재요약 시 묶음당 턴 수 (0 = 한 번에 요약)',
     'Summary injection role': '요약 삽입 역할',
     'System': '시스템',
     'Assistant': '어시스턴트',
@@ -211,6 +214,7 @@ const DEFAULT_SETTINGS = {
     enabled: true,
     chunkSize: 10,
     keepRecent: 2,
+    resummarizeTurnsPerBatch: 0,
     responseLength: 700,
     compactAfterTokens: 3000,
     injectionRole: extension_prompt_roles.SYSTEM,
@@ -265,6 +269,10 @@ function normalizeSettings() {
     settings.compactAfterTokens = Number.isFinite(compactAfterTokens)
         ? Math.max(0, Math.floor(compactAfterTokens))
         : DEFAULT_SETTINGS.compactAfterTokens;
+    const resummarizeTurnsPerBatch = Number(settings.resummarizeTurnsPerBatch);
+    settings.resummarizeTurnsPerBatch = Number.isFinite(resummarizeTurnsPerBatch)
+        ? Math.max(0, Math.floor(resummarizeTurnsPerBatch))
+        : DEFAULT_SETTINGS.resummarizeTurnsPerBatch;
     extension_settings[MODULE_ID] = settings;
     if (!settings.presets[settings.activePreset]) {
         settings.activePreset = Object.keys(settings.presets)[0];
@@ -451,7 +459,7 @@ function renderSummaryDebug() {
     }
 }
 
-function getTargetIndices(allAtOnce = false) {
+function getTargetTurns(forcedIndices = null) {
     const context = getContext();
     const pending = context.chat
         .map((message, index) => ({ message, index }))
@@ -465,9 +473,27 @@ function getTargetIndices(allAtOnce = false) {
     }
 
     const keepRecent = Math.max(0, Number(settings.keepRecent) || 0);
-    const summarizableTurns = turns.slice(0, Math.max(0, turns.length - keepRecent));
+    const cutoff = Math.max(0, turns.length - keepRecent);
+    if (!forcedIndices?.size) {
+        return turns.slice(0, cutoff);
+    }
+
+    return turns.filter((turn, turnIndex) => (
+        turnIndex < cutoff || turn.some(({ index }) => forcedIndices.has(index))
+    ));
+}
+
+function getTargetIndices(allAtOnce = false, turnsPerBatch = 0, forcedIndices = null) {
+    const summarizableTurns = getTargetTurns(forcedIndices);
     if (allAtOnce) {
         return summarizableTurns.flat().map(({ index }) => index);
+    }
+
+    if (turnsPerBatch > 0) {
+        return summarizableTurns
+            .slice(0, turnsPerBatch)
+            .flat()
+            .map(({ index }) => index);
     }
 
     const limit = Math.max(1, Number(settings.chunkSize) || 1);
@@ -601,7 +627,7 @@ async function compactSummaryText(summary, expectedContext, state, preset) {
     }
 }
 
-async function summarize({ allAtOnce = false, forcedIndices = [] } = {}) {
+async function summarize({ allAtOnce = false, turnsPerBatch = 0, forcedIndices = [] } = {}) {
     if (!settings.enabled) {
         toastr.info(uiText('Enable the summary feature to run summarization.'), uiText(EXTENSION_TITLE));
         return '';
@@ -634,11 +660,12 @@ async function summarize({ allAtOnce = false, forcedIndices = [] } = {}) {
             const state = getChatState();
             const chat = context.chat;
             const chatMetadata = context.chatMetadata;
+            const normalizedTurnsPerBatch = Math.max(0, Math.floor(Number(turnsPerBatch) || 0));
             const indices = allAtOnce
                 ? [...new Set([...getTargetIndices(true), ...remainingForcedIndices])]
                     .filter(index => Number.isInteger(index) && index >= 0 && index < chat.length)
                     .sort((a, b) => a - b)
-                : getTargetIndices();
+                : getTargetIndices(false, normalizedTurnsPerBatch, remainingForcedIndices);
             if (!indices.length) break;
 
             const targetIndices = new Set(indices);
@@ -830,9 +857,13 @@ async function resetAndResummarize() {
         return;
     }
 
+    const turnsPerBatch = Math.max(0, Math.floor(Number(settings.resummarizeTurnsPerBatch) || 0));
+    const confirmMessage = turnsPerBatch > 0
+        ? t`This clears the current summary and re-enables its source messages. Eligible history will be resummarized incrementally in batches of ${turnsPerBatch} turn(s).`
+        : uiText('This clears the current summary and re-enables its source messages. History older than the configured recent turns is sent in one request. Very long chats may exceed the model context limit.');
     const confirmed = await Popup.show.confirm(
         uiText('Reset and summarize from the beginning?'),
-        uiText('This clears the current summary and re-enables its source messages. History older than the configured recent turns is sent in one request. Very long chats may exceed the model context limit.'),
+        confirmMessage,
     );
     if (!confirmed) return;
 
@@ -874,10 +905,16 @@ async function resetAndResummarize() {
     saveChatDebounced();
     updateInjection();
     toastr.info(
-        uiText('Summary reset. Reprocessing eligible history from the beginning in one request.'),
+        turnsPerBatch > 0
+            ? t`Summary reset. Reprocessing eligible history in batches of ${turnsPerBatch} turn(s)...`
+            : uiText('Summary reset. Reprocessing eligible history from the beginning in one request.'),
         uiText(EXTENSION_TITLE),
     );
-    await summarize({ allAtOnce: true, forcedIndices: [...forcedIndices] });
+    await summarize({
+        allAtOnce: turnsPerBatch === 0,
+        turnsPerBatch,
+        forcedIndices: [...forcedIndices],
+    });
 }
 
 function renderPresetOptions() {
@@ -929,6 +966,7 @@ function setupSettings() {
     $('#incremental-summary-enabled').prop('checked', settings.enabled);
     $('#incremental-summary-chunk-size').val(settings.chunkSize);
     $('#incremental-summary-keep-recent').val(settings.keepRecent);
+    $('#incremental-summary-resummarize-turns').val(settings.resummarizeTurnsPerBatch);
     $('#incremental-summary-compact-after-tokens').val(settings.compactAfterTokens);
     $('#incremental-summary-response-length').val(settings.responseLength);
     $('#incremental-summary-injection-role').val(String(settings.injectionRole));
@@ -950,11 +988,15 @@ function setupSettings() {
     for (const [id, key] of [
         ['#incremental-summary-chunk-size', 'chunkSize'],
         ['#incremental-summary-keep-recent', 'keepRecent'],
+        ['#incremental-summary-resummarize-turns', 'resummarizeTurnsPerBatch'],
         ['#incremental-summary-compact-after-tokens', 'compactAfterTokens'],
         ['#incremental-summary-response-length', 'responseLength'],
     ]) {
         $(id).on('input', function () {
-            settings[key] = Number($(this).val());
+            const value = Number($(this).val());
+            settings[key] = key === 'resummarizeTurnsPerBatch'
+                ? (Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0)
+                : value;
             saveSettingsDebounced();
             updateInjection();
         });
@@ -1068,6 +1110,8 @@ async function addSettingsUI() {
                     <input id="incremental-summary-chunk-size" class="text_pole" type="number" min="1" max="500">
                     <label for="incremental-summary-keep-recent">${uiText('Recent turns to keep unsummarized')}</label>
                     <input id="incremental-summary-keep-recent" class="text_pole" type="number" min="0" max="500">
+                    <label for="incremental-summary-resummarize-turns">${uiText('Turns per batch on reset (0 = all at once)')}</label>
+                    <input id="incremental-summary-resummarize-turns" class="text_pole" type="number" min="0" max="500">
                     <label for="incremental-summary-compact-after-tokens">${uiText('Automatically compact above (tokens, 0 = off)')}</label>
                     <input id="incremental-summary-compact-after-tokens" class="text_pole" type="number" min="0" max="1000000">
                     <label for="incremental-summary-response-length">${uiText('Summary response limit (tokens, 0 = default)')}</label>

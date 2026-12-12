@@ -1,12 +1,12 @@
 # Incremental Summary 개발 진척 상황
 
 - **최종 업데이트**: 2026-12-12
-- **현재 단계**: 초기 분석 완료 (수정 작업 대기 중)
+- **현재 단계**: 초기화 재요약 턴 단위 배치 기능 구현 완료
 - **상세 분석 참고**: [ANALYSIS.md](./ANALYSIS.md)
 
 ## 진척 요약
 - 전체 작업: `12`개
-- 완료: `1`개 / 진행 중: `0`개 / 대기: `11`개
+- 완료: `2`개 / 진행 중: `0`개 / 대기: `10`개
 
 ---
 
@@ -44,7 +44,7 @@
 - [ ] **TASK-08** (`ISSUE-08`): 확정된 설계에 따른 요약문 치환/삽입 위치 구현
 
 ### Phase 3. 기능 완성 및 UX 개선
-- [ ] **TASK-09** (`ISSUE-09`): `resetAndResummarize()` 긴 채팅 대응 (배치 단위 재요약 옵션 또는 분할 처리)
+- [x] **TASK-09** (`ISSUE-09`): `resetAndResummarize()` 긴 채팅 대응 (배치 단위 재요약 옵션 또는 분할 처리) — `resummarizeTurnsPerBatch` 설정 추가 (`0 = 한 번에 요약`, `N > 0 = N턴씩 점진적 재요약`, `2026-12-12`)
 - [ ] **TASK-10** (`ISSUE-10`): 숫자 입력값 검증, 고유 `batchId` 생성, 진행 중 요약 UI 실시간 갱신, 에러 메시지 한국어 번역 보완
 - [ ] **TASK-11**: 실사용 시나리오 검증 (1:1 채팅, 그룹 채팅, 스와이프, 메시지 삭제/편집, 비활성화/재활성화, 새로고침 후 상태 복원)
 
@@ -57,5 +57,6 @@
   - SillyTavern(`1.19.1`)의 `IGNORE_SYMBOL`, `setExtensionPrompt`, `generateQuietPrompt`, `PromptManager`, 스와이프/삭제/그룹 채팅 이벤트 흐름 분석.
   - `incremental-summary` (`manifest.json`, `style.css`, `index.js`) 구조 검토 및 10건의 주요 이슈(`ISSUE-01`~`ISSUE-10`) 식별.
   - `ANALYSIS.md` 및 `PROGRESS.md` 생성.
+  - **TASK-09 구현**: `resummarizeTurnsPerBatch` 설정(`0`이면 기존처럼 한 번에 요약, `N > 0`이면 `N`턴 단위로 점진적 재요약) 추가 (`index.js` 설정 UI/정규화/번역/`getTargetTurns`/`summarize`/`resetAndResummarize`).
 - **다음 예정**:
   - Phase 1~2 설계 방향 확정 후 `TASK-01`부터 순차 수정 진행.

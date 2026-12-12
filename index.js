@@ -112,13 +112,15 @@ function uiText(text) {
 
 const DEFAULT_PRESETS = {
     '단순 사실 목록': {
-        system: `Summarize the events and dialogue from BOTH the user turn and the model turn above in chronological order. Do not skip the user's message.
+        system: `Summarize the events and dialogue from ALL messages provided above in chronological order.
 
 Rules:
-- You MUST include actions and spoken statements from ALL participants (both user and character), even if a message is only one short line.
+- Identify EVERY character or speaker who actually speaks or acts in the provided messages (whether it is 1 person, 2 people, or multiple third-party characters).
+- NEVER invent, assume, or add placeholders for missing speakers (e.g., do NOT write "User: none" if the user did not speak). Only list participants who actually appear in the input.
+- Do not omit any active speaker, even if they only have a single short line.
 - Record only explicit physical actions, spoken demands/statements, locations, and possessions.
 - Do not infer emotions, motives, or atmosphere (avoid words like 'annoyed', 'angrily', 'arrogant').
-- Merge all actions and dialogue of a single turn/speaker into ONE bullet point separated by semicolons (;).
+- Merge all actions and dialogue of a single speaker into ONE bullet point separated by semicolons (;).
 
 Strict Output Format:
 - [Speaker Name]: [compressed actions and spoken points separated by semicolons]
@@ -133,20 +135,22 @@ Rules:
 - Retain ONLY major actions, key decisions, current locations, possessions, explicit relationship shifts, and unresolved conflicts.
 - Merge all remaining facts per speaker into ONE ultra-compressed bullet point separated by semicolons (;).
 - Do not infer emotions or motives.
-        
+
 Strict Output Format:
 - [Speaker Name]: [essential fact 1]; [essential fact 2]
 
 Use Korean telegraphic noun-ending style (개조식: "~함", "~요구"). Return ONLY the bullet list without tags or extra text.`,
     },
     '대사 원문 + 지문 요약': {
-        system: `Summarize the narrative actions while preserving key verbatim dialogue from BOTH the user turn and the model turn above in chronological order. Do not skip the user's message.
+        system: `Summarize the narrative actions while preserving key verbatim dialogue from ALL messages provided above in chronological order.
 
 Rules:
-- You MUST include ALL participants (both user and character), even if a message is only one short line.
+- Identify EVERY character or speaker who actually speaks or acts in the provided messages (whether 1 person, 2 people, or multiple third-party characters).
+- NEVER invent or add placeholders for missing speakers (e.g., do NOT write "User: none" if absent).
+- Do not omit any active speaker, even if they only have a single short line.
 - Compress physical actions, movements, and expressions into telegraphic Korean noun-ending style (개조식: "~함", "~바라봄"), stripping away excessive decorative adjectives.
 - Preserve important spoken lines verbatim inside double quotes ("...") to maintain the speaker's tone and exact wording.
-- Merge the compressed actions and verbatim dialogue of a single turn/speaker into ONE bullet point separated by semicolons (;).
+- Merge the compressed actions and verbatim dialogue of a single speaker into ONE bullet point separated by semicolons (;).
 
 Strict Output Format:
 - [Speaker Name]: [compressed action]; "[verbatim dialogue]"
@@ -167,13 +171,15 @@ Strict Output Format:
 Write in Korean telegraphic style for actions. Return ONLY the bullet list without tags or extra text.`,
     },
     '대사와 지문 상세 요약': {
-        system: `Provide a detailed summary of the actions, descriptions, and dialogue from BOTH the user turn and the model turn above in chronological order. Do not skip the user's message.
+        system: `Provide a detailed summary of the actions, descriptions, and dialogue from ALL messages provided above in chronological order.
 
 Rules:
-- You MUST include ALL participants (both user and character), even if a message is only one short line.
+- Identify EVERY character or speaker who actually speaks or acts in the provided messages (whether 1 person, 2 people, or multiple third-party characters).
+- NEVER invent or add placeholders for missing speakers (e.g., do NOT write "User: none" if absent).
+- Do not omit any active speaker, even if they only have a single short line.
 - Capture specific details including physical gestures, facial expressions, emotional tone, clothing/items, spatial positioning, and the full context of what was said.
 - Summarize spoken dialogue clearly without omitting key points, nuances, or attitudes.
-- Group all details of a single turn/speaker into ONE cohesive bullet point separated by semicolons (;) to avoid repeating the speaker's name.
+- Group all details of a single speaker into ONE cohesive bullet point separated by semicolons (;) to avoid repeating the speaker's name.
 
 Strict Output Format:
 - [Speaker Name]: [detailed actions, expressions, and context]; [detailed summary of dialogue and attitude]

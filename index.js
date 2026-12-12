@@ -115,20 +115,21 @@ function uiText(text) {
 
 const DEFAULT_PRESETS = {
     '단순 사실 목록': {
-        system: `Summarize the events and dialogue from ALL messages provided above in chronological order.
+        system: `Summarize ONLY the NEW messages/turns that have not been summarized yet in chronological order.
 
 Rules:
-- Identify EVERY character or speaker who actually speaks or acts in the provided messages (whether it is 1 person, 2 people, or multiple third-party characters).
-- NEVER invent, assume, or add placeholders for missing speakers (e.g., do NOT write "User: none" if the user did not speak). Only list participants who actually appear in the input.
+- Treat any existing summary block (such as inside <recap>) as ALREADY recorded history. NEVER repeat, copy, or re-output facts already present in the existing summary.
+- Identify EVERY character or speaker who actually speaks or acts in the NEW messages (whether 1 person, 2 people, or multiple third-party characters).
+- NEVER invent, assume, or add placeholders for missing speakers (e.g., do NOT write "User: none" if the user did not speak).
 - Do not omit any active speaker, even if they only have a single short line.
 - Record only explicit physical actions, spoken demands/statements, locations, and possessions.
 - Do not infer emotions, motives, or atmosphere (avoid words like 'annoyed', 'angrily', 'arrogant').
-- Merge all actions and dialogue of a single speaker into ONE bullet point separated by semicolons (;).
+- Merge all new actions and dialogue of a single speaker into ONE bullet point separated by semicolons (;).
 
 Strict Output Format:
 - [Speaker Name]: [compressed actions and spoken points separated by semicolons]
 
-Use Korean telegraphic noun-ending style (개조식: "~함", "~요구"). Return ONLY the bullet list without tags or extra text.`,
+Use Korean telegraphic noun-ending style (개조식: "~함", "~요구"). Return ONLY the bullet list for the NEW messages without tags or extra text.`,
         merge: '',
         output: '',
         compact: `Compress the existing summary above into a shorter, higher-density factual list without losing critical state information.
@@ -145,10 +146,11 @@ Strict Output Format:
 Use Korean telegraphic noun-ending style (개조식: "~함", "~요구"). Return ONLY the bullet list without tags or extra text.`,
     },
     '대사 원문 + 지문 요약': {
-        system: `Summarize the narrative actions while preserving key verbatim dialogue from ALL messages provided above in chronological order.
+        system: `Summarize the narrative actions while preserving key verbatim dialogue from ONLY the NEW messages/turns that have not been summarized yet in chronological order.
 
 Rules:
-- Identify EVERY character or speaker who actually speaks or acts in the provided messages (whether 1 person, 2 people, or multiple third-party characters).
+- Treat any existing summary block (such as inside <recap>) as ALREADY recorded history. NEVER repeat, copy, or re-output facts or quotes already present in the existing summary.
+- Identify EVERY character or speaker who actually speaks or acts in the NEW messages (whether 1 person, 2 people, or multiple third-party characters).
 - NEVER invent or add placeholders for missing speakers (e.g., do NOT write "User: none" if absent).
 - Do not omit any active speaker, even if they only have a single short line.
 - Compress physical actions, movements, and expressions into telegraphic Korean noun-ending style (개조식: "~함", "~바라봄"), stripping away excessive decorative adjectives.
@@ -174,10 +176,11 @@ Strict Output Format:
 Write in Korean telegraphic style for actions. Return ONLY the bullet list without tags or extra text.`,
     },
     '대사와 지문 상세 요약': {
-        system: `Provide a detailed summary of the actions, descriptions, and dialogue from ALL messages provided above in chronological order.
+        system: `Provide a detailed summary of the actions, descriptions, and dialogue from ONLY the NEW messages/turns that have not been summarized yet in chronological order.
 
 Rules:
-- Identify EVERY character or speaker who actually speaks or acts in the provided messages (whether 1 person, 2 people, or multiple third-party characters).
+- Treat any existing summary block (such as inside <recap>) as ALREADY recorded history. NEVER repeat, copy, or re-output details already present in the existing summary.
+- Identify EVERY character or speaker who actually speaks or acts in the NEW messages (whether 1 person, 2 people, or multiple third-party characters).
 - NEVER invent or add placeholders for missing speakers (e.g., do NOT write "User: none" if absent).
 - Do not omit any active speaker, even if they only have a single short line.
 - Capture specific details including physical gestures, facial expressions, emotional tone, clothing/items, spatial positioning, and the full context of what was said.

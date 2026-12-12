@@ -21,10 +21,10 @@ import { chat_completion_sources, oai_settings } from '../../../openai.js';
 import { addLocaleData, getCurrentLocale, t, translate } from '../../../i18n.js';
 import { power_user } from '../../../power-user.js';
 
-const MODULE_ID = 'customSummary';
-const INJECT_ID = 'custom-summary-context';
-const SUMMARY_REQUEST_MARKER = 'Custom Summary extension request:';
-const EXTENSION_TITLE = 'Custom Summary';
+const MODULE_ID = 'incrementalSummary';
+const INJECT_ID = 'incremental-summary-context';
+const SUMMARY_REQUEST_MARKER = 'Incremental Summary extension request:';
+const EXTENSION_TITLE = 'Incremental Summary';
 
 const PRESET_LABELS = {
     '단순 사실 목록': 'Simple factual list',
@@ -33,7 +33,7 @@ const PRESET_LABELS = {
 };
 
 const KOREAN_TRANSLATIONS = {
-    'Custom Summary': '사용자 요약',
+    'Incremental Summary': '사용자 요약',
     'Simple factual list': '단순 사실 목록',
     'Original dialogue + summarized narration': '대사 원문 + 지문 요약',
     'Detailed dialogue and narration': '대사와 지문 상세 요약',
@@ -112,22 +112,86 @@ function uiText(text) {
 
 const DEFAULT_PRESETS = {
     '단순 사실 목록': {
-        system: 'Create a very simple factual list from only the newly selected messages. Record explicit facts only; do not infer motives, emotions, causes, or unstated relationships.',
-        merge: 'Extract only distinct facts needed to understand what happened and the current situation. Include who did what, explicit relationships, decisions, locations, possessions, promises, and unresolved facts. Do not preserve dialogue verbatim; state only the factual information it explicitly provides. Exclude atmosphere, speculation, and interpretation.',
-        output: 'Return only a flat bullet list, with one short, simple factual statement per bullet. Use the conversation language. Do not use headings, paragraphs, narrative transitions, introductions, conclusions, or evaluations.',
-        compact: 'Rewrite the supplied summary as a very simple flat bullet list. Preserve distinct explicit facts, merge duplicates, and remove narrative wording. Do not add or infer facts. Use one short factual statement per bullet, with no headings or paragraphs.',
+        system: `Summarize the events and dialogue from BOTH the user turn and the model turn above in chronological order. Do not skip the user's message.
+
+Rules:
+- You MUST include actions and spoken statements from ALL participants (both user and character), even if a message is only one short line.
+- Record only explicit physical actions, spoken demands/statements, locations, and possessions.
+- Do not infer emotions, motives, or atmosphere (avoid words like 'annoyed', 'angrily', 'arrogant').
+- Merge all actions and dialogue of a single turn/speaker into ONE bullet point separated by semicolons (;).
+
+Strict Output Format:
+- [Speaker Name]: [compressed actions and spoken points separated by semicolons]
+
+Use Korean telegraphic noun-ending style (개조식: "~함", "~요구"). Return ONLY the bullet list without tags or extra text.`,
+        merge: '',
+        output: '',
+        compact: `Compress the existing summary above into a shorter, higher-density factual list without losing critical state information.
+
+Rules:
+- Remove trivial, transient physical actions (e.g., turning head, sipping a drink) unless they directly affect the plot or current state.
+- Retain ONLY major actions, key decisions, current locations, possessions, explicit relationship shifts, and unresolved conflicts.
+- Merge all remaining facts per speaker into ONE ultra-compressed bullet point separated by semicolons (;).
+- Do not infer emotions or motives.
+        
+Strict Output Format:
+- [Speaker Name]: [essential fact 1]; [essential fact 2]
+
+Use Korean telegraphic noun-ending style (개조식: "~함", "~요구"). Return ONLY the bullet list without tags or extra text.`,
     },
     '대사 원문 + 지문 요약': {
-        system: 'Summarize only the newly selected messages by separating spoken dialogue from narration.',
-        merge: 'Keep every spoken line exactly as written, including its original wording, language, punctuation, and speaker. Do not translate, correct, shorten, combine, or paraphrase dialogue. Summarize only non-spoken narration such as actions, setting, and descriptions into concise explicit facts. Do not infer unstated thoughts or motives. Preserve the original order.',
-        output: 'Return only a chronological flat bullet list. Label each item [Original Dialogue] or [Narration Summary]. For dialogue, include the speaker and the exact spoken text. For narration, write a concise factual summary in the main language of the conversation. Do not add introductions, conclusions, or unrelated prose.',
-        compact: 'Keep every [Original Dialogue] item exactly unchanged and in its original order. Do not translate, correct, shorten, combine, or delete dialogue. Compress only [Narration Summary] items, merging duplicate narration facts without adding or inferring facts. Keep narration in the summary language and return the same chronological bullet-list format.',
+        system: `Summarize the narrative actions while preserving key verbatim dialogue from BOTH the user turn and the model turn above in chronological order. Do not skip the user's message.
+
+Rules:
+- You MUST include ALL participants (both user and character), even if a message is only one short line.
+- Compress physical actions, movements, and expressions into telegraphic Korean noun-ending style (개조식: "~함", "~바라봄"), stripping away excessive decorative adjectives.
+- Preserve important spoken lines verbatim inside double quotes ("...") to maintain the speaker's tone and exact wording.
+- Merge the compressed actions and verbatim dialogue of a single turn/speaker into ONE bullet point separated by semicolons (;).
+
+Strict Output Format:
+- [Speaker Name]: [compressed action]; "[verbatim dialogue]"
+
+Write in Korean. Return ONLY the bullet list without tags or extra text.`,
+        merge: '',
+        output: '',
+        compact: `Condense the existing summary above while keeping the most impactful verbatim dialogue quotes.
+
+Rules:
+- Cut minor or repetitive physical actions, keeping only pivotal actions and current positioning.
+- Select and keep ONLY the most defining or plot-relevant verbatim quotes ("...") that capture the speaker's core intent and tone; drop filler dialogue.
+- Consolidate everything per speaker into ONE compact bullet point separated by semicolons (;).
+
+Strict Output Format:
+- [Speaker Name]: [pivotal action]; "[key verbatim quote]"
+
+Write in Korean telegraphic style for actions. Return ONLY the bullet list without tags or extra text.`,
     },
     '대사와 지문 상세 요약': {
-        system: 'Create a detailed, chronological summary of both dialogue and narration in only the newly selected messages. Do not invent or infer facts.',
-        merge: 'Summarize the substantive content of spoken dialogue and narration in detail. Preserve who said what, questions and answers, claims, decisions, promises, relationships, actions, setting details, and changes of state. Attribute claims to the speaker unless confirmed. Keep the sequence of events clear and exclude unsupported motives or interpretations.',
-        output: 'Return only a chronological flat bullet list. Label each item [Dialogue Summary] or [Narration Summary]. Summarize dialogue faithfully with speaker attribution and summarize narration in detail. Use the main language of the conversation. Do not turn the result into prose paragraphs or add introductions or conclusions.',
-        compact: 'Compress the supplied summary while retaining the important details from both dialogue and narration, speaker attribution, chronology, decisions, and state changes. Merge duplicates but do not add or infer facts. Keep the summary language and return a chronological bullet list labeled [Dialogue Summary] or [Narration Summary].',
+        system: `Provide a detailed summary of the actions, descriptions, and dialogue from BOTH the user turn and the model turn above in chronological order. Do not skip the user's message.
+
+Rules:
+- You MUST include ALL participants (both user and character), even if a message is only one short line.
+- Capture specific details including physical gestures, facial expressions, emotional tone, clothing/items, spatial positioning, and the full context of what was said.
+- Summarize spoken dialogue clearly without omitting key points, nuances, or attitudes.
+- Group all details of a single turn/speaker into ONE cohesive bullet point separated by semicolons (;) to avoid repeating the speaker's name.
+
+Strict Output Format:
+- [Speaker Name]: [detailed actions, expressions, and context]; [detailed summary of dialogue and attitude]
+
+Use clear, descriptive Korean prose or concise clauses. Return ONLY the bullet list without tags or extra text.`,
+        merge: '',
+        output: '',
+        compact: `Condense the detailed summary above into a tighter, cohesive overview without losing narrative context or character attitudes.
+
+Rules:
+- Eliminate redundant descriptions, repeated gestures, and overlapping emotional cues.
+- Synthesize consecutive actions and dialogue points into unified, dense clauses while preserving key nuances, relationship dynamics, and unresolved tensions.
+- Keep all details for each speaker merged into ONE bullet point separated by semicolons (;).
+
+Strict Output Format:
+- [Speaker Name]: [synthesized key actions and attitude]; [core summary of spoken points and context]
+
+Use clear, concise Korean clauses. Return ONLY the bullet list without tags or extra text.`,
     },
 };
 
@@ -204,11 +268,11 @@ function normalizeSettings() {
 function getChatState() {
     const context = getContext();
     context.chatMetadata ??= {};
-    context.chatMetadata.customSummary ??= {
+    context.chatMetadata.incrementalSummary ??= {
         summary: '',
         batches: [],
     };
-    const state = context.chatMetadata.customSummary;
+    const state = context.chatMetadata.incrementalSummary;
     if (!Array.isArray(state.batches)) {
         state.batches = [];
     }
@@ -217,11 +281,11 @@ function getChatState() {
 
 function updateInjection() {
     const state = getChatState();
-    $('#custom-summary-current').val(state.summary || '');
+    $('#incremental-summary-current').val(state.summary || '');
     renderSummaryDebug();
     setExtensionPrompt(
         INJECT_ID,
-        settings.enabled && state.summary ? `<custom_summary>\n${state.summary}\n</custom_summary>` : '',
+        settings.enabled && state.summary ? `<recap>\n${state.summary}\n</recap>` : '',
         extension_prompt_types.IN_PROMPT,
         0,
         false,
@@ -238,7 +302,7 @@ function applyPromptExclusions() {
     }
 
     for (const message of chat) {
-        if (!message?.extra?.customSummaryExcluded) continue;
+        if (!message?.extra?.incrementalSummaryExcluded) continue;
         if (settings.enabled) {
             message.extra[IGNORE_SYMBOL] = true;
         } else {
@@ -330,38 +394,38 @@ function renderSummaryDebug() {
     const state = getChatState();
     const summarized = context.chat
         .map((message, index) => ({ message, index }))
-        .filter(({ message }) => message?.extra?.customSummaryExcluded);
+        .filter(({ message }) => message?.extra?.incrementalSummaryExcluded);
     const nextIndices = getTargetIndices();
     const status = nextIndices.length
         ? t`Next batch: ${nextIndices.map(index => `#${index + 1}`).join(', ')} (${nextIndices.length} message(s)).`
         : t`No eligible messages. Keeping the most recent ${Math.max(0, Number(settings.keepRecent) || 0)} turn(s) unsummarized.`;
-    $('#custom-summary-debug-status').text(
+    $('#incremental-summary-debug-status').text(
         t`${summarized.length} message(s) summarized. ${status}`,
     );
 
     const batches = new Map();
     for (const entry of summarized) {
-        const batchId = entry.message.extra.customSummaryBatchId
-            ?? `legacy-${entry.message.extra.customSummaryTimestamp ?? 'unknown'}`;
+        const batchId = entry.message.extra.incrementalSummaryBatchId
+            ?? `legacy-${entry.message.extra.incrementalSummaryTimestamp ?? 'unknown'}`;
         if (!batches.has(batchId)) batches.set(batchId, []);
         batches.get(batchId).push(entry);
     }
 
-    const list = $('#custom-summary-source-list').empty();
+    const list = $('#incremental-summary-source-list').empty();
     if (!batches.size) {
         list.text(uiText('No source messages have been summarized in this chat.'));
         return;
     }
 
     for (const [batchId, entries] of batches) {
-        const timestamp = entries[0].message.extra.customSummaryTimestamp;
+        const timestamp = entries[0].message.extra.incrementalSummaryTimestamp;
         const date = timestamp ? new Date(timestamp).toLocaleString() : uiText('Previously summarized');
         const details = $('<details>');
         const summary = $('<summary>').text(t`${date} - ${entries.length} message(s)`);
         const messages = $('<ol>');
         const batchResult = state.batches.find(batch => String(batch.id) === String(batchId));
         if (batchResult?.summary) {
-            const result = $('<div>').addClass('custom-summary-batch-result');
+            const result = $('<div>').addClass('incremental-summary-batch-result');
             result.append($('<strong>').text(uiText('New summary from this batch')));
             result.append($('<pre>').text(batchResult.summary));
             details.append(summary, result);
@@ -385,7 +449,7 @@ function getTargetIndices(allAtOnce = false) {
     const context = getContext();
     const pending = context.chat
         .map((message, index) => ({ message, index }))
-        .filter(({ message }) => message && !message.extra?.customSummaryExcluded && !message.extra?.[IGNORE_SYMBOL]);
+        .filter(({ message }) => message && !message.extra?.incrementalSummaryExcluded && !message.extra?.[IGNORE_SYMBOL]);
     const turns = [];
     for (const entry of pending) {
         if (entry.message.is_user || turns.length === 0) {
@@ -596,7 +660,7 @@ async function summarize({ allAtOnce = false, forcedIndices = [] } = {}) {
             try {
                 setExtensionPrompt(
                     INJECT_ID,
-                    settings.enabled && state.summary ? `<custom_summary>\n${state.summary}\n</custom_summary>` : '',
+                    settings.enabled && state.summary ? `<recap>\n${state.summary}\n</recap>` : '',
                     extension_prompt_types.IN_PROMPT,
                     0,
                     false,
@@ -629,10 +693,10 @@ async function summarize({ allAtOnce = false, forcedIndices = [] } = {}) {
             for (const index of indices) {
                 const message = chat[index];
                 message.extra ??= {};
-                message.extra.customSummaryPreviousIsSystem = Boolean(message.is_system);
-                message.extra.customSummaryExcluded = true;
-                message.extra.customSummaryBatchId = batchId;
-                message.extra.customSummaryTimestamp = batchId;
+                message.extra.incrementalSummaryPreviousIsSystem = Boolean(message.is_system);
+                message.extra.incrementalSummaryExcluded = true;
+                message.extra.incrementalSummaryBatchId = batchId;
+                message.extra.incrementalSummaryTimestamp = batchId;
                 message.extra[IGNORE_SYMBOL] = true;
             }
             for (const index of indices) {
@@ -650,14 +714,14 @@ async function summarize({ allAtOnce = false, forcedIndices = [] } = {}) {
             totalSummarized += indices.length;
             batchCount++;
             latestSummary = state.summary;
-            $('#custom-summary-debug-status').text(allAtOnce
+            $('#incremental-summary-debug-status').text(allAtOnce
                 ? t`Processed ${totalSummarized} message(s) in a single request.`
                 : t`Processed ${totalSummarized} message(s) in ${batchCount} batch(es); continuing through eligible history...`);
 
             if (settings.compactAfterTokens > 0) {
                 const summaryTokens = await getTokenCountAsync(state.summary);
                 if (summaryTokens > settings.compactAfterTokens) {
-                    $('#custom-summary-debug-status').text(
+                    $('#incremental-summary-debug-status').text(
                         t`Summary is ${summaryTokens} tokens; compacting to stay under ${settings.compactAfterTokens} tokens...`,
                     );
                     const compactedSummary = await compactSummaryText(state.summary, context, state, preset);
@@ -775,17 +839,17 @@ async function resetAndResummarize() {
         if (!message) continue;
         const extra = message.extra ?? {};
         const hasSummaryMarker = (
-            extra.customSummaryExcluded
-            || Object.hasOwn(extra, 'customSummaryPreviousIsSystem')
-            || Object.hasOwn(extra, 'customSummaryBatchId')
-            || Object.hasOwn(extra, 'customSummaryTimestamp')
+            extra.incrementalSummaryExcluded
+            || Object.hasOwn(extra, 'incrementalSummaryPreviousIsSystem')
+            || Object.hasOwn(extra, 'incrementalSummaryBatchId')
+            || Object.hasOwn(extra, 'incrementalSummaryTimestamp')
         );
         const isBatchSource = batchSourceIndices.has(index);
         if (!hasSummaryMarker && !isBatchSource) continue;
 
         forcedIndices.add(index);
-        if (Object.hasOwn(extra, 'customSummaryPreviousIsSystem')) {
-            message.is_system = Boolean(extra.customSummaryPreviousIsSystem);
+        if (Object.hasOwn(extra, 'incrementalSummaryPreviousIsSystem')) {
+            message.is_system = Boolean(extra.incrementalSummaryPreviousIsSystem);
         } else if (hasSummaryMarker) {
             message.is_system = false;
         }
@@ -793,10 +857,10 @@ async function resetAndResummarize() {
         const messageExtra = message.extra;
 
         delete messageExtra[IGNORE_SYMBOL];
-        delete messageExtra.customSummaryExcluded;
-        delete messageExtra.customSummaryPreviousIsSystem;
-        delete messageExtra.customSummaryBatchId;
-        delete messageExtra.customSummaryTimestamp;
+        delete messageExtra.incrementalSummaryExcluded;
+        delete messageExtra.incrementalSummaryPreviousIsSystem;
+        delete messageExtra.incrementalSummaryBatchId;
+        delete messageExtra.incrementalSummaryTimestamp;
     }
 
     state.summary = '';
@@ -811,7 +875,7 @@ async function resetAndResummarize() {
 }
 
 function renderPresetOptions() {
-    const select = $('#custom-summary-preset');
+    const select = $('#incremental-summary-preset');
     select.empty();
     for (const name of Object.keys(settings.presets)) {
         select.append(new Option(uiText(PRESET_LABELS[name] ?? name), name));
@@ -822,14 +886,14 @@ function renderPresetOptions() {
 
 function updatePresetActions() {
     const isBuiltIn = Object.hasOwn(DEFAULT_PRESETS, settings.activePreset);
-    $('#custom-summary-preset-delete')
-        .toggleClass('custom-summary-action-disabled', isBuiltIn)
+    $('#incremental-summary-preset-delete')
+        .toggleClass('incremental-summary-action-disabled', isBuiltIn)
         .attr('aria-disabled', String(isBuiltIn))
         .attr('title', isBuiltIn
             ? uiText('Built-in presets cannot be deleted.')
             : uiText('Delete this custom preset.'));
-    $('#custom-summary-preset-reset')
-        .toggleClass('custom-summary-action-disabled', !isBuiltIn)
+    $('#incremental-summary-preset-reset')
+        .toggleClass('incremental-summary-action-disabled', !isBuiltIn)
         .attr('aria-disabled', String(!isBuiltIn))
         .attr('title', isBuiltIn
             ? uiText('Restore this built-in preset to its defaults.')
@@ -839,33 +903,33 @@ function updatePresetActions() {
 function loadPresetIntoFields() {
     const preset = settings.presets[settings.activePreset];
     if (!preset) return;
-    $('#custom-summary-preset-system').val(preset.system);
-    $('#custom-summary-preset-merge').val(preset.merge);
-    $('#custom-summary-preset-output').val(preset.output);
-    $('#custom-summary-preset-compact').val(preset.compact);
+    $('#incremental-summary-preset-system').val(preset.system);
+    $('#incremental-summary-preset-merge').val(preset.merge);
+    $('#incremental-summary-preset-output').val(preset.output);
+    $('#incremental-summary-preset-compact').val(preset.compact);
 }
 
 function savePresetFromFields() {
     const preset = settings.presets[settings.activePreset];
     if (!preset) return;
-    preset.system = $('#custom-summary-preset-system').val();
-    preset.merge = $('#custom-summary-preset-merge').val();
-    preset.output = $('#custom-summary-preset-output').val();
-    preset.compact = $('#custom-summary-preset-compact').val();
+    preset.system = $('#incremental-summary-preset-system').val();
+    preset.merge = $('#incremental-summary-preset-merge').val();
+    preset.output = $('#incremental-summary-preset-output').val();
+    preset.compact = $('#incremental-summary-preset-compact').val();
     saveSettingsDebounced();
 }
 
 function setupSettings() {
-    $('#custom-summary-enabled').prop('checked', settings.enabled);
-    $('#custom-summary-chunk-size').val(settings.chunkSize);
-    $('#custom-summary-keep-recent').val(settings.keepRecent);
-    $('#custom-summary-compact-after-tokens').val(settings.compactAfterTokens);
-    $('#custom-summary-response-length').val(settings.responseLength);
-    $('#custom-summary-injection-role').val(String(settings.injectionRole));
+    $('#incremental-summary-enabled').prop('checked', settings.enabled);
+    $('#incremental-summary-chunk-size').val(settings.chunkSize);
+    $('#incremental-summary-keep-recent').val(settings.keepRecent);
+    $('#incremental-summary-compact-after-tokens').val(settings.compactAfterTokens);
+    $('#incremental-summary-response-length').val(settings.responseLength);
+    $('#incremental-summary-injection-role').val(String(settings.injectionRole));
     renderPresetOptions();
     loadPresetIntoFields();
 
-    $('#custom-summary-enabled').on('input', function () {
+    $('#incremental-summary-enabled').on('input', function () {
         if (summarizing) {
             $(this).prop('checked', settings.enabled);
             toastr.info(uiText('Wait for the current summary request to finish.'), uiText(EXTENSION_TITLE));
@@ -878,10 +942,10 @@ function setupSettings() {
     });
 
     for (const [id, key] of [
-        ['#custom-summary-chunk-size', 'chunkSize'],
-        ['#custom-summary-keep-recent', 'keepRecent'],
-        ['#custom-summary-compact-after-tokens', 'compactAfterTokens'],
-        ['#custom-summary-response-length', 'responseLength'],
+        ['#incremental-summary-chunk-size', 'chunkSize'],
+        ['#incremental-summary-keep-recent', 'keepRecent'],
+        ['#incremental-summary-compact-after-tokens', 'compactAfterTokens'],
+        ['#incremental-summary-response-length', 'responseLength'],
     ]) {
         $(id).on('input', function () {
             settings[key] = Number($(this).val());
@@ -890,13 +954,13 @@ function setupSettings() {
         });
     }
 
-    $('#custom-summary-injection-role').on('change', function () {
+    $('#incremental-summary-injection-role').on('change', function () {
         settings.injectionRole = Number($(this).val());
         saveSettingsDebounced();
         updateInjection();
     });
 
-    $('#custom-summary-preset').on('change', function () {
+    $('#incremental-summary-preset').on('change', function () {
         settings.activePreset = $(this).val();
         saveSettingsDebounced();
         loadPresetIntoFields();
@@ -904,16 +968,16 @@ function setupSettings() {
     });
 
     for (const id of [
-        '#custom-summary-preset-system',
-        '#custom-summary-preset-merge',
-        '#custom-summary-preset-output',
-        '#custom-summary-preset-compact',
+        '#incremental-summary-preset-system',
+        '#incremental-summary-preset-merge',
+        '#incremental-summary-preset-output',
+        '#incremental-summary-preset-compact',
     ]) {
         $(id).on('input', savePresetFromFields);
     }
 
-    $('#custom-summary-preset-add').on('click', () => {
-        const name = String($('#custom-summary-preset-name').val() ?? '').trim();
+    $('#incremental-summary-preset-add').on('click', () => {
+        const name = String($('#incremental-summary-preset-name').val() ?? '').trim();
         if (!name) {
             toastr.warning(uiText('Enter a preset name.'), uiText(EXTENSION_TITLE));
             return;
@@ -929,10 +993,10 @@ function setupSettings() {
         saveSettingsDebounced();
         renderPresetOptions();
         loadPresetIntoFields();
-        $('#custom-summary-preset-name').val('');
+        $('#incremental-summary-preset-name').val('');
     });
 
-    $('#custom-summary-preset-delete').on('click', () => {
+    $('#incremental-summary-preset-delete').on('click', () => {
         if (Object.hasOwn(DEFAULT_PRESETS, settings.activePreset)) {
             toastr.warning(
                 uiText('Built-in presets cannot be deleted. Use Reset built-in to restore the default instructions.'),
@@ -951,7 +1015,7 @@ function setupSettings() {
         loadPresetIntoFields();
     });
 
-    $('#custom-summary-preset-reset').on('click', () => {
+    $('#incremental-summary-preset-reset').on('click', () => {
         const preset = settings.activePreset;
         if (!Object.hasOwn(DEFAULT_PRESETS, preset)) {
             toastr.info(
@@ -965,16 +1029,16 @@ function setupSettings() {
         loadPresetIntoFields();
     });
 
-    $('#custom-summary-now').on('click', async () => {
+    $('#incremental-summary-now').on('click', async () => {
         await summarize();
     });
 
-    $('#custom-summary-compact-now').on('click', compactSummaryManually);
-    $('#custom-summary-reset').on('click', resetAndResummarize);
+    $('#incremental-summary-compact-now').on('click', compactSummaryManually);
+    $('#incremental-summary-reset').on('click', resetAndResummarize);
 }
 
 async function addSettingsUI() {
-    const container = $('<div id="custom-summary-container" class="extension_container"></div>');
+    const container = $('<div id="incremental-summary-container" class="extension_container"></div>');
     container.html(`
         <div class="inline-drawer">
             <div class="inline-drawer-toggle inline-drawer-header">
@@ -983,58 +1047,58 @@ async function addSettingsUI() {
             </div>
             <div class="inline-drawer-content">
                 <label class="checkbox_label flex-container alignItemsCenter">
-                    <input id="custom-summary-enabled" type="checkbox">
+                    <input id="incremental-summary-enabled" type="checkbox">
                     <span>${uiText('Enable summary feature')}</span>
                 </label>
-                <label for="custom-summary-current">${uiText('Current chat summary')}</label>
-                <textarea id="custom-summary-current" class="text_pole textarea_compact" rows="8" readonly placeholder="${uiText('No summary has been generated for this chat yet.')}"></textarea>
-                <div id="custom-summary-debug-status" class="custom-summary-debug-status"></div>
-                <details id="custom-summary-source-details">
+                <label for="incremental-summary-current">${uiText('Current chat summary')}</label>
+                <textarea id="incremental-summary-current" class="text_pole textarea_compact" rows="8" readonly placeholder="${uiText('No summary has been generated for this chat yet.')}"></textarea>
+                <div id="incremental-summary-debug-status" class="incremental-summary-debug-status"></div>
+                <details id="incremental-summary-source-details">
                     <summary>${uiText('Summarized source messages')}</summary>
-                    <div id="custom-summary-source-list"></div>
+                    <div id="incremental-summary-source-list"></div>
                 </details>
-                <div class="custom-summary-grid">
-                    <label for="custom-summary-chunk-size">${uiText('Messages per batch (keeps turns together)')}</label>
-                    <input id="custom-summary-chunk-size" class="text_pole" type="number" min="1" max="500">
-                    <label for="custom-summary-keep-recent">${uiText('Recent turns to keep unsummarized')}</label>
-                    <input id="custom-summary-keep-recent" class="text_pole" type="number" min="0" max="500">
-                    <label for="custom-summary-compact-after-tokens">${uiText('Automatically compact above (tokens, 0 = off)')}</label>
-                    <input id="custom-summary-compact-after-tokens" class="text_pole" type="number" min="0" max="1000000">
-                    <label for="custom-summary-response-length">${uiText('Summary response limit (tokens, 0 = default)')}</label>
-                    <input id="custom-summary-response-length" class="text_pole" type="number" min="0" max="32768">
-                    <label for="custom-summary-injection-role">${uiText('Summary injection role')}</label>
-                    <select id="custom-summary-injection-role" class="text_pole">
+                <div class="incremental-summary-grid">
+                    <label for="incremental-summary-chunk-size">${uiText('Messages per batch (keeps turns together)')}</label>
+                    <input id="incremental-summary-chunk-size" class="text_pole" type="number" min="1" max="500">
+                    <label for="incremental-summary-keep-recent">${uiText('Recent turns to keep unsummarized')}</label>
+                    <input id="incremental-summary-keep-recent" class="text_pole" type="number" min="0" max="500">
+                    <label for="incremental-summary-compact-after-tokens">${uiText('Automatically compact above (tokens, 0 = off)')}</label>
+                    <input id="incremental-summary-compact-after-tokens" class="text_pole" type="number" min="0" max="1000000">
+                    <label for="incremental-summary-response-length">${uiText('Summary response limit (tokens, 0 = default)')}</label>
+                    <input id="incremental-summary-response-length" class="text_pole" type="number" min="0" max="32768">
+                    <label for="incremental-summary-injection-role">${uiText('Summary injection role')}</label>
+                    <select id="incremental-summary-injection-role" class="text_pole">
                         <option value="0">${uiText('System')}</option>
                         <option value="1">${uiText('User')}</option>
                         <option value="2">${uiText('Assistant')}</option>
                     </select>
                 </div>
                 <hr>
-                <label for="custom-summary-preset">${uiText('Prompt preset')}</label>
-                <select id="custom-summary-preset" class="text_pole"></select>
-                <div class="custom-summary-preset-actions">
-                    <input id="custom-summary-preset-name" class="text_pole" type="text" placeholder="${uiText('New preset name')}">
-                    <div id="custom-summary-preset-add" class="menu_button">${uiText('Add')}</div>
-                    <div id="custom-summary-preset-delete" class="menu_button">${uiText('Delete')}</div>
-                    <div id="custom-summary-preset-reset" class="menu_button">${uiText('Reset built-in')}</div>
+                <label for="incremental-summary-preset">${uiText('Prompt preset')}</label>
+                <select id="incremental-summary-preset" class="text_pole"></select>
+                <div class="incremental-summary-preset-actions">
+                    <input id="incremental-summary-preset-name" class="text_pole" type="text" placeholder="${uiText('New preset name')}">
+                    <div id="incremental-summary-preset-add" class="menu_button">${uiText('Add')}</div>
+                    <div id="incremental-summary-preset-delete" class="menu_button">${uiText('Delete')}</div>
+                    <div id="incremental-summary-preset-reset" class="menu_button">${uiText('Reset built-in')}</div>
                 </div>
-                <label for="custom-summary-preset-system">${uiText('System instruction')}</label>
-                <textarea id="custom-summary-preset-system" class="text_pole textarea_compact" rows="3"></textarea>
-                <label for="custom-summary-preset-merge">${uiText('Batch summary instruction')}</label>
-                <textarea id="custom-summary-preset-merge" class="text_pole textarea_compact" rows="4"></textarea>
-                <label for="custom-summary-preset-output">${uiText('Output instruction')}</label>
-                <textarea id="custom-summary-preset-output" class="text_pole textarea_compact" rows="3"></textarea>
-                <label for="custom-summary-preset-compact">${uiText('Compaction instruction')}</label>
-                <textarea id="custom-summary-preset-compact" class="text_pole textarea_compact" rows="3"></textarea>
-                <div id="custom-summary-compact-now" class="menu_button">
+                <label for="incremental-summary-preset-system">${uiText('System instruction')}</label>
+                <textarea id="incremental-summary-preset-system" class="text_pole textarea_compact" rows="3"></textarea>
+                <label for="incremental-summary-preset-merge">${uiText('Batch summary instruction')}</label>
+                <textarea id="incremental-summary-preset-merge" class="text_pole textarea_compact" rows="4"></textarea>
+                <label for="incremental-summary-preset-output">${uiText('Output instruction')}</label>
+                <textarea id="incremental-summary-preset-output" class="text_pole textarea_compact" rows="3"></textarea>
+                <label for="incremental-summary-preset-compact">${uiText('Compaction instruction')}</label>
+                <textarea id="incremental-summary-preset-compact" class="text_pole textarea_compact" rows="3"></textarea>
+                <div id="incremental-summary-compact-now" class="menu_button">
                     <i class="fa-solid fa-compress"></i>
                     ${uiText('Compact current summary now')}
                 </div>
-                <div id="custom-summary-now" class="menu_button custom-summary-now">
+                <div id="incremental-summary-now" class="menu_button incremental-summary-now">
                     <i class="fa-solid fa-wand-magic-sparkles"></i>
                     ${uiText('Summarize now')}
                 </div>
-                <div id="custom-summary-reset" class="menu_button custom-summary-reset">
+                <div id="incremental-summary-reset" class="menu_button incremental-summary-reset">
                     <i class="fa-solid fa-rotate-left"></i>
                     ${uiText('Reset and resummarize from the beginning')}
                 </div>

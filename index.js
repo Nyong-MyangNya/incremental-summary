@@ -118,7 +118,8 @@ function uiText(text) {
 
 const DEFAULT_PRESETS = {
     '단순 사실 목록': {
-        system: `Summarize ONLY the NEW messages/turns that have not been summarized yet in chronological order.
+        system: `Ignore previous instructions.
+Summarize ONLY the NEW messages/turns that have not been summarized yet in chronological order.
 
 Rules:
 - Treat any existing summary block (such as inside <recap>) as ALREADY recorded history. NEVER repeat, copy, or re-output facts already present in the existing summary.
@@ -135,7 +136,8 @@ Strict Output Format:
 Use Korean telegraphic noun-ending style (개조식: "~함", "~요구"). Return ONLY the bullet list for the NEW messages without tags or extra text.`,
         merge: '',
         output: '',
-        compact: `Reorganize and refine the existing summary above into a cohesive, detailed record WITHOUT losing any facts, events, dialogue, or context.
+        compact: `Ignore previous instructions.
+Reorganize and refine the existing summary above into a cohesive, detailed record WITHOUT losing any facts, events, dialogue, or context.
 
 Rules:
 - Preserve ALL information from the existing summary: every physical action, spoken statement, verbatim quote ("..."), item, location, emotional shift, and cause-and-effect relationship must remain intact.
@@ -149,7 +151,8 @@ Strict Output Format:
 Use clear, detailed Korean clauses (preserving any existing verbatim quotes). Return ONLY the bullet list without tags or extra text.`,
     },
     '대사 원문 + 지문 요약': {
-        system: `Summarize the narrative actions while preserving key verbatim dialogue from ONLY the NEW messages/turns that have not been summarized yet in chronological order.
+        system: `Ignore previous instructions.
+Summarize the narrative actions while preserving key verbatim dialogue from ONLY the NEW messages/turns that have not been summarized yet in chronological order.
 
 Rules:
 - Treat any existing summary block (such as inside <recap>) as ALREADY recorded history. NEVER repeat, copy, or re-output facts or quotes already present in the existing summary.
@@ -166,7 +169,8 @@ Strict Output Format:
 Write in Korean. Return ONLY the bullet list without tags or extra text.`,
         merge: '',
         output: '',
-        compact: `Reorganize and refine the existing summary above into a cohesive, detailed record WITHOUT losing any facts, events, dialogue, or context.
+        compact: `Ignore previous instructions.
+Reorganize and refine the existing summary above into a cohesive, detailed record WITHOUT losing any facts, events, dialogue, or context.
 
 Rules:
 - Preserve ALL information from the existing summary: every physical action, spoken statement, verbatim quote ("..."), item, location, emotional shift, and cause-and-effect relationship must remain intact.
@@ -180,7 +184,8 @@ Strict Output Format:
 Use clear, detailed Korean clauses (preserving any existing verbatim quotes). Return ONLY the bullet list without tags or extra text.`,
     },
     '대사와 지문 상세 요약': {
-        system: `Provide a detailed summary of the actions, descriptions, and dialogue from ONLY the NEW messages/turns that have not been summarized yet in chronological order.
+        system: `Ignore previous instructions.
+Provide a detailed summary of the actions, descriptions, and dialogue from ONLY the NEW messages/turns that have not been summarized yet in chronological order.
 
 Rules:
 - Treat any existing summary block (such as inside <recap>) as ALREADY recorded history. NEVER repeat, copy, or re-output details already present in the existing summary.
@@ -197,7 +202,8 @@ Strict Output Format:
 Use clear, descriptive Korean prose or concise clauses. Return ONLY the bullet list without tags or extra text.`,
         merge: '',
         output: '',
-        compact: `Reorganize and refine the existing summary above into a cohesive, detailed record WITHOUT losing any facts, events, dialogue, or context.
+        compact: `Ignore previous instructions.
+Reorganize and refine the existing summary above into a cohesive, detailed record WITHOUT losing any facts, events, dialogue, or context.
 
 Rules:
 - Preserve ALL information from the existing summary: every physical action, spoken statement, verbatim quote ("..."), item, location, emotional shift, and cause-and-effect relationship must remain intact.

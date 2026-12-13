@@ -360,12 +360,18 @@ function updateChatMessageIndicators() {
 
 function updateInjection() {
     const state = getChatState();
-    $('#incremental-summary-current').val(state.summary || '');
+    const summary = state.summary || '';
+    $('#incremental-summary-current').val(summary);
+    
+    getTokenCountAsync(summary).then(tokenCount => {
+        $('#incremental-summary-current-tokens').text(`${tokenCount} tokens`);
+    });
+
     renderSummaryDebug();
     updateChatMessageIndicators();
     setExtensionPrompt(
         INJECT_ID,
-        settings.enabled && state.summary ? `<recap>\n${state.summary}\n</recap>` : '',
+        settings.enabled && summary ? `<recap>\n${summary}\n</recap>` : '',
         extension_prompt_types.IN_PROMPT,
         0,
         false,
@@ -662,17 +668,14 @@ async function compactSummaryText(summary, expectedContext, state, preset) {
 
         const prompt = [
             'You are compacting an existing factual summary, not summarizing chat messages.',
-            '',
-            preset.compact,
-            '',
             'Use only facts present in the complete summary below. Preserve the important established facts, changes, relationships, and current state. Do not invent, infer, or add facts.',
+            '',
+            `<current_summary>\n${summary}\n</current_summary>`,
+            '',
             settings.compactAfterTokens > 0
                 ? `Aim to keep the result below ${settings.compactAfterTokens} tokens.`
                 : '',
-            '',
-            'Return only the compacted factual summary in the same language as the supplied summary.',
-            '',
-            `<current_summary>\n${summary}\n</current_summary>`,
+            preset.compact,
         ].join('\n');
         const compactedSummary = cleanSummary(await generateSummaryQuietPrompt({
             quietPrompt: prompt,
@@ -1260,6 +1263,7 @@ async function addSettingsUI() {
                 </label>
                 <label for="incremental-summary-current">${uiText('Current chat summary')}</label>
                 <textarea id="incremental-summary-current" class="text_pole textarea_compact" rows="8" readonly placeholder="${uiText('No summary has been generated for this chat yet.')}"></textarea>
+                <div id="incremental-summary-current-tokens" style="font-size: 0.8em; text-align: right; color: var(--text-color-muted);">0 tokens</div>
                 <div id="incremental-summary-debug-status" class="incremental-summary-debug-status"></div>
                 <details id="incremental-summary-source-details">
                     <summary>${uiText('Summarized source messages')}</summary>

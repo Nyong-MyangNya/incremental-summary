@@ -2,7 +2,7 @@ import {
     getContext,
     extension_settings,
 } from '../../../extensions.js';
-import { Popup } from '../../../popup.js';
+import { Popup, POPUP_TYPE } from '../../../popup.js';
 import {
     eventSource,
     event_types,
@@ -59,6 +59,13 @@ const KOREAN_TRANSLATIONS = {
     'There is no summary to compact.': '압축할 요약이 없습니다.',
     'Compacting the current summary...': '현재 요약을 압축하는 중...',
     'Compacted summary from ${0} to ${1} tokens. Batch results remain available below.': '요약을 ${0}토큰에서 ${1}토큰으로 압축했습니다. 묶음별 결과는 아래에서 확인할 수 있습니다.',
+    'Compacted summary preview': '압축된 요약 미리보기',
+    'Before (${0} tokens)': '기존 요약 (${0}토큰)',
+    'After compaction (${0} tokens)': '압축 결과 (${0}토큰)',
+    'Apply': '적용',
+    'Retry': '재시도',
+    'Cancel': '취소',
+    'Compaction cancelled. Current summary was kept.': '압축을 취소했습니다. 기존 요약을 유지합니다.',
     'Reset and summarize from the beginning?': '초기화 후 처음부터 다시 요약할까요?',
     'This clears the current summary and re-enables its source messages. History older than the configured recent turns is sent in one request. Very long chats may exceed the model context limit.': '현재 요약을 지우고 원본 메시지를 다시 활성화합니다. 설정된 최근 대화 턴을 제외한 기록을 한 번의 요청으로 보냅니다. 채팅이 너무 길면 모델의 컨텍스트 한도를 초과할 수 있습니다.',
     'Summary reset. Reprocessing eligible history from the beginning in one request.': '요약을 초기화했습니다. 요약 가능한 기록을 처음부터 한 번의 요청으로 다시 처리합니다.',
@@ -401,7 +408,6 @@ function restoreLegacyHiddenMessages(chat) {
         if (block.some(message => message?.is_user)) {
             for (const message of block) {
                 if (message?.is_system) {
-                    // Check if the message has markers indicating it was part of a previous incremental summary
                     const extra = message.extra ?? {};
                     const hasSummaryMarker = (
                         extra.incrementalSummaryExcluded
@@ -409,7 +415,6 @@ function restoreLegacyHiddenMessages(chat) {
                         || Object.hasOwn(extra, 'incrementalSummaryBatchId')
                         || Object.hasOwn(extra, 'incrementalSummaryTimestamp')
                     );
-                    // If the message was part of a summary, restore it to a regular message
                     if (hasSummaryMarker) {
                         message.is_system = false;
                         restored = true;
@@ -453,22 +458,6 @@ function temporarilyIgnoreChatMessages(chat, includedIndices = new Set()) {
                     delete message.extra;
                 }
             }
-        }
-    };
-}
-
-function temporarilyIncludeSystemMessages(chat, includedIndices) {
-    const changed = [];
-    for (const index of includedIndices) {
-        const message = chat[index];
-        if (!message?.is_system) continue;
-        changed.push({ message, originalValue: message.is_system });
-        message.is_system = false;
-    }
-
-    return () => {
-        for (const { message, originalValue } of changed) {
-            message.is_system = originalValue;
         }
     };
 }
@@ -707,6 +696,60 @@ async function compactSummaryText(summary, expectedContext, state, preset) {
     }
 }
 
+async function reviewCompactedSummary({ originalSummary, originalTokens, compactedSummary, compactedTokens }) {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'incremental-summary-review';
+    wrapper.style.display = 'flex';
+    wrapper.style.flexDirection = 'column';
+    wrapper.style.gap = '10px';
+    wrapper.style.textAlign = 'left';
+
+    const beforeLabel = document.createElement('div');
+    beforeLabel.innerHTML = `<strong>${uiText('Before (${0} tokens)'.replace('${0}', String(originalTokens)))}</strong>`;
+
+    const beforeBox = document.createElement('textarea');
+    beforeBox.className = 'text_pole textarea_compact';
+    beforeBox.rows = 6;
+    beforeBox.readOnly = true;
+    beforeBox.value = originalSummary;
+
+    const afterLabel = document.createElement('div');
+    afterLabel.innerHTML = `<strong>${uiText('After compaction (${0} tokens)'.replace('${0}', String(compactedTokens)))}</strong>`;
+
+    const afterBox = document.createElement('textarea');
+    afterBox.className = 'text_pole textarea_compact';
+    afterBox.rows = 8;
+    afterBox.readOnly = true;
+    afterBox.value = compactedSummary;
+
+    wrapper.append(beforeLabel, beforeBox, afterLabel, afterBox);
+
+    let decision = 'cancel';
+    const popup = new Popup(
+        wrapper,
+        POPUP_TYPE.TEXT,
+        uiText('Compacted summary preview'),
+        {
+            okButton: uiText('Apply'),
+            cancelButton: uiText('Cancel'),
+            customButtons: [
+                {
+                    text: uiText('Retry'),
+                    result: POPUP_TYPE.AFFIRMATIVE,
+                    action: () => {
+                        decision = 'retry';
+                        popup.complete(POPUP_TYPE.CANCELLED);
+                    },
+                },
+            ],
+        },
+    );
+
+    const result = await popup.show();
+    if (decision === 'retry') return 'retry';
+    return result ? 'apply' : 'cancel';
+}
+
 async function summarize({ allAtOnce = false, turnsPerBatch = 0, forcedIndices = [] } = {}) {
     if (!settings.enabled) {
         toastr.info(uiText('Enable the summary feature to run summarization.'), uiText(EXTENSION_TITLE));
@@ -753,23 +796,13 @@ async function summarize({ allAtOnce = false, turnsPerBatch = 0, forcedIndices =
             const originalSummary = state.summary || '';
             const prompt = [
                 preset.system,
-                // '',
-                // 'The existing summary is not included in this request.',
                 '',
                 preset.merge,
-                // '',
-                // 'Do not summarize the generation-level system prompt. Use only selected chat-history messages as source material, including system-flagged entries in the chat history.',
-                // '',
-                // 'Summarize only the selected unsummarized messages. Produce a factual summary based only on those messages.',
-                // '',
-                // 'Do not rewrite, continue, or reproduce any previous summary. Return only the new summary for these messages.',
                 '',
                 preset.output,
             ].join('\n');
 
             const restoreTemporarilyIgnored = temporarilyIgnoreChatMessages(chat, targetIndices);
-            // Commented out to prevent hidden messages (e.g. from image generation) from being included in summarization.
-            // const restoreSystemMessages = temporarilyIncludeSystemMessages(chat, targetIndices); 
             let batchSummary;
             try {
                 setExtensionPrompt(
@@ -786,8 +819,6 @@ async function summarize({ allAtOnce = false, turnsPerBatch = 0, forcedIndices =
                     responseLength: Number(settings.responseLength) > 0 ? Number(settings.responseLength) : null,
                 }));
             } finally {
-                // Commented out to prevent hidden messages (e.g. from image generation) from being included in summarization.
-                // restoreSystemMessages();
                 restoreTemporarilyIgnored();
             }
 
@@ -902,24 +933,68 @@ async function compactSummaryManually() {
     }
 
     summarizing = true;
-    const toast = toastr.info(uiText('Compacting the current summary...'), uiText(EXTENSION_TITLE), { timeOut: 0, extendedTimeOut: 0 });
+    const inputTokens = await getTokenCountAsync(summary);
+
     try {
-        const inputTokens = await getTokenCountAsync(summary);
-        const compactedSummary = await compactSummaryText(summary, context, state, preset);
-        const outputTokens = await getTokenCountAsync(compactedSummary);
-        state.summary = compactedSummary;
-        saveChatDebounced();
-        toastr.success(
-            t`Compacted summary from ${inputTokens} to ${outputTokens} tokens. Batch results remain available below.`,
-            uiText(EXTENSION_TITLE),
-        );
+        while (true) {
+            const currentContext = getContext();
+            const currentState = getChatState();
+            if (currentContext.chat !== context.chat
+                || currentContext.chatMetadata !== context.chatMetadata
+                || (currentState.summary || '') !== summary) {
+                toastr.warning(uiText('The chat or summary changed during compaction; the result was discarded.'), uiText(EXTENSION_TITLE));
+                return;
+            }
+
+            const toast = toastr.info(uiText('Compacting the current summary...'), uiText(EXTENSION_TITLE), { timeOut: 0, extendedTimeOut: 0 });
+            let compactedSummary;
+            let outputTokens;
+            try {
+                compactedSummary = await compactSummaryText(summary, currentContext, currentState, preset);
+                outputTokens = await getTokenCountAsync(compactedSummary);
+            } finally {
+                toastr.clear(toast);
+            }
+
+            const action = await reviewCompactedSummary({
+                originalSummary: summary,
+                originalTokens: inputTokens,
+                compactedSummary,
+                compactedTokens: outputTokens,
+            });
+
+            if (action === 'retry') {
+                continue;
+            }
+
+            if (action === 'apply') {
+                const latestContext = getContext();
+                const latestState = getChatState();
+                if (latestContext.chat !== context.chat
+                    || latestContext.chatMetadata !== context.chatMetadata
+                    || (latestState.summary || '') !== summary) {
+                    toastr.warning(uiText('The chat or summary changed during compaction; the result was discarded.'), uiText(EXTENSION_TITLE));
+                    return;
+                }
+
+                latestState.summary = compactedSummary;
+                saveChatDebounced();
+                toastr.success(
+                    t`Compacted summary from ${inputTokens} to ${outputTokens} tokens. Batch results remain available below.`,
+                    uiText(EXTENSION_TITLE),
+                );
+                return;
+            }
+
+            toastr.info(uiText('Compaction cancelled. Current summary was kept.'), uiText(EXTENSION_TITLE));
+            return;
+        }
     } catch (error) {
         console.error(error);
         toastr.error(String(error), uiText(EXTENSION_TITLE));
     } finally {
         updateInjection();
         summarizing = false;
-        toastr.clear(toast);
     }
 }
 

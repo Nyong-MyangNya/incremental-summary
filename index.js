@@ -401,8 +401,19 @@ function restoreLegacyHiddenMessages(chat) {
         if (block.some(message => message?.is_user)) {
             for (const message of block) {
                 if (message?.is_system) {
-                    message.is_system = false;
-                    restored = true;
+                    // Check if the message has markers indicating it was part of a previous incremental summary
+                    const extra = message.extra ?? {};
+                    const hasSummaryMarker = (
+                        extra.incrementalSummaryExcluded
+                        || Object.hasOwn(extra, 'incrementalSummaryPreviousIsSystem')
+                        || Object.hasOwn(extra, 'incrementalSummaryBatchId')
+                        || Object.hasOwn(extra, 'incrementalSummaryTimestamp')
+                    );
+                    // If the message was part of a summary, restore it to a regular message
+                    if (hasSummaryMarker) {
+                        message.is_system = false;
+                        restored = true;
+                    }
                 }
             }
         }
@@ -757,7 +768,8 @@ async function summarize({ allAtOnce = false, turnsPerBatch = 0, forcedIndices =
             ].join('\n');
 
             const restoreTemporarilyIgnored = temporarilyIgnoreChatMessages(chat, targetIndices);
-            const restoreSystemMessages = temporarilyIncludeSystemMessages(chat, targetIndices);
+            // Commented out to prevent hidden messages (e.g. from image generation) from being included in summarization.
+            // const restoreSystemMessages = temporarilyIncludeSystemMessages(chat, targetIndices); 
             let batchSummary;
             try {
                 setExtensionPrompt(
@@ -774,7 +786,8 @@ async function summarize({ allAtOnce = false, turnsPerBatch = 0, forcedIndices =
                     responseLength: Number(settings.responseLength) > 0 ? Number(settings.responseLength) : null,
                 }));
             } finally {
-                restoreSystemMessages();
+                // Commented out to prevent hidden messages (e.g. from image generation) from being included in summarization.
+                // restoreSystemMessages();
                 restoreTemporarilyIgnored();
             }
 

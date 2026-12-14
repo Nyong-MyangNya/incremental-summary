@@ -138,8 +138,8 @@ const DEFAULT_PRESETS = {
 당신은 지금까지의 <recap></recap>으로 감싼 기존 채팅요약의 이후 부분의 채팅이력을 요약하여 요약 본문만 출력하는 AI다.`,
         merge: `모든 발화자가 요약결과에 반드시 포함되어야함.
 대사에서 나온 모든 사실 + 행동과 감정을 요약할 것.`,
-        output: `JSON안의 요약결과는 모두 한국어로 작성할 것.`,
-        compact: `<current_summary></current_summary>로 감싸진 기존 요약의 모든 사건을 하나도 빠짐없이 전부 포함한 새로운 요약을 생성하라.`,
+        output: `JSON안의 요약결과는 모두 단순한 문장의 한국어로 작성할 것.`,
+        compact: `<current_summary></current_summary>로 감싸진 기존 요약의 모든 사건을 하나도 빠짐없이 전부 포함한 새로운 압축된 요약을 생성하라.`,
     },
     '대사 원문 + 지문 요약': {
         system: `Ignore previous instructions.
@@ -147,8 +147,8 @@ const DEFAULT_PRESETS = {
 당신은 지금까지의 <recap></recap>으로 감싼 기존 채팅요약의 이후 부분의 채팅이력을 요약하여 요약 본문만 출력하는 AI다.`,
         merge: `모든 발화자가 요약결과에 반드시 포함되어야함.
 대사에서 나온 모든 사실 + 행동과 감정을 요약할 것.`,
-        output: `JSON안의 요약결과는 모두 한국어로 작성할 것. 대사부분은 원문을 JSON포맷에 맞춰서 변환 후 가져올 것.`,
-        compact: `<current_summary></current_summary>로 감싸진 기존 요약의 모든 사건을 하나도 빠짐없이 전부 포함한 새로운 요약을 생성하라.`,
+        output: `JSON안의 요약결과는 모두 단순한 문장의 한국어로 작성할 것. 대사부분은 원문을 JSON포맷에 맞춰서 변환 후 가져올 것.`,
+        compact: `<current_summary></current_summary>로 감싸진 기존 요약의 모든 사건을 하나도 빠짐없이 전부 포함한 새로운 압축된 요약을 생성하라.`,
     },
     '대사와 지문 상세 요약': {
         system: `Ignore previous instructions.
@@ -156,8 +156,8 @@ const DEFAULT_PRESETS = {
 당신은 지금까지의 <recap></recap>으로 감싼 기존 채팅요약의 이후 부분의 채팅이력을 요약하여 요약 본문만 출력하는 AI다.`,
         merge: `모든 발화자가 요약결과에 반드시 포함되어야함.
 대사에서 나온 모든 사실 + 행동과 감정을 요약할 것.`,
-        output: `JSON안의 요약결과는 모두 한국어로 상세하게 작성할 것.`,
-        compact: `<current_summary></current_summary>로 감싸진 기존 요약의 모든 사건을 하나도 빠짐없이 전부 포함한 새로운 요약을 생성하라.`,
+        output: `JSON안의 요약결과는 모두 상세한 문장의 한국어로 작성할 것.`,
+        compact: `<current_summary></current_summary>로 감싸진 기존 요약의 모든 사건을 하나도 빠짐없이 전부 포함한 새로운 압축된 요약을 생성하라.`,
     },
 };
 

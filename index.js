@@ -98,6 +98,7 @@ const KOREAN_TRANSLATIONS = {
     'Recent turns to keep unsummarized': '요약하지 않고 유지할 최근 대화 턴 수',
     'Automatically compact above (tokens, 0 = off)': '다음 토큰 수 초과 시 자동 압축 (0 = 사용 안 함)',
     'Summary response limit (tokens, 0 = default)': '요약 응답 한도 (토큰, 0 = 기본값)',
+    'Compaction response limit (tokens, 0 = default)': '압축 응답 한도 (토큰, 0 = 기본값)',
     'Turns per batch on reset (0 = all at once)': '초기화 재요약 시 묶음당 턴 수 (0 = 한 번에 요약)',
     'Summary injection role': '요약 삽입 역할',
     'System': '시스템',
@@ -245,6 +246,7 @@ const DEFAULT_SETTINGS = {
     keepRecent: 2,
     resummarizeTurnsPerBatch: 0,
     responseLength: 700,
+    compactResponseLength: 0,
     compactAfterTokens: 3000,
     injectionRole: extension_prompt_roles.SYSTEM,
     activePreset: '단순 사실 목록',
@@ -304,6 +306,10 @@ function normalizeSettings() {
     settings.compactAfterTokens = Number.isFinite(compactAfterTokens)
         ? Math.max(0, Math.floor(compactAfterTokens))
         : DEFAULT_SETTINGS.compactAfterTokens;
+    const compactResponseLength = Number(settings.compactResponseLength);
+    settings.compactResponseLength = Number.isFinite(compactResponseLength)
+        ? Math.max(0, Math.floor(compactResponseLength))
+        : DEFAULT_SETTINGS.compactResponseLength;
     const resummarizeTurnsPerBatch = Number(settings.resummarizeTurnsPerBatch);
     settings.resummarizeTurnsPerBatch = Number.isFinite(resummarizeTurnsPerBatch)
         ? Math.max(0, Math.floor(resummarizeTurnsPerBatch))
@@ -890,9 +896,10 @@ async function compactSummaryText(summary, expectedContext, state, preset) {
         );
 
         const prompt = buildCompactPrompt(summary, preset);
+        const compactLimit = Number(settings.compactResponseLength);
         const rawCompacted = await generateSummaryQuietPrompt({
             quietPrompt: prompt,
-            responseLength: Number(settings.responseLength) > 0 ? Number(settings.responseLength) : null,
+            responseLength: compactLimit > 0 ? compactLimit : null,
         });
 
         const compactedSummary = isJsonFormat()
@@ -1371,6 +1378,7 @@ function setupSettings() {
     $('#incremental-summary-resummarize-turns').val(settings.resummarizeTurnsPerBatch);
     $('#incremental-summary-compact-after-tokens').val(settings.compactAfterTokens);
     $('#incremental-summary-response-length').val(settings.responseLength);
+    $('#incremental-summary-compact-response-length').val(settings.compactResponseLength);
     $('#incremental-summary-injection-role').val(String(settings.injectionRole));
     renderPresetOptions();
     loadPresetIntoFields();
@@ -1434,10 +1442,11 @@ function setupSettings() {
         ['#incremental-summary-resummarize-turns', 'resummarizeTurnsPerBatch'],
         ['#incremental-summary-compact-after-tokens', 'compactAfterTokens'],
         ['#incremental-summary-response-length', 'responseLength'],
+        ['#incremental-summary-compact-response-length', 'compactResponseLength'],
     ]) {
         $(id).on('input', function () {
             const value = Number($(this).val());
-            settings[key] = key === 'resummarizeTurnsPerBatch'
+            settings[key] = (key === 'resummarizeTurnsPerBatch' || key === 'compactResponseLength')
                 ? (Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0)
                 : value;
             saveSettingsDebounced();
@@ -1567,6 +1576,8 @@ async function addSettingsUI() {
                     <input id="incremental-summary-compact-after-tokens" class="text_pole" type="number" min="0" max="1000000">
                     <label for="incremental-summary-response-length">${uiText('Summary response limit (tokens, 0 = default)')}</label>
                     <input id="incremental-summary-response-length" class="text_pole" type="number" min="0" max="32768">
+                    <label for="incremental-summary-compact-response-length">${uiText('Compaction response limit (tokens, 0 = default)')}</label>
+                    <input id="incremental-summary-compact-response-length" class="text_pole" type="number" min="0" max="32768">
                     <label for="incremental-summary-injection-role">${uiText('Summary injection role')}</label>
                     <select id="incremental-summary-injection-role" class="text_pole">
                         <option value="0">${uiText('System')}</option>

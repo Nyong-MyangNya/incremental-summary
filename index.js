@@ -37,7 +37,7 @@ const KOREAN_TRANSLATIONS = {
     'Simple factual list': '단순 사실 목록',
     'Original dialogue + summarized narration': '대사 원문 + 지문 요약',
     'Detailed dialogue and narration': '대사와 지문 상세 요약',
-    'Next batch: ${0} (${1} message(s)).': '다음 묶음: ${0} (${1}개 메시지).',
+    'Next batch: ${0} (${1} message(s), ~${2} source tokens).': '다음 묶음: ${0} (${1}개 메시지, 원문 약 ${2}토큰).',
     'No eligible messages. Keeping the most recent ${0} turn(s) unsummarized.': '요약할 메시지가 없습니다. 최근 ${0}개 대화 턴은 요약하지 않고 유지합니다.',
     'Waiting for unsummarized messages (${0}/${1} eligible, keeping recent ${2} turn(s)).': '요약 시작 대기 중입니다 (${0}/${1}개 대상, 최근 ${2}개 대화 턴 유지).',
     'Need at least ${0} eligible message(s) to summarize (currently ${1}, keeping recent ${2} turn(s)).': '요약하려면 대상 메시지가 최소 ${0}개 이상 필요합니다 (현재 ${1}개, 최근 ${2}개 대화 턴 유지).',
@@ -48,6 +48,15 @@ const KOREAN_TRANSLATIONS = {
     '${0} - ${1} message(s)': '${0} - ${1}개 메시지',
     'Previously summarized': '이전에 요약됨',
     'New summary from this batch': '이 묶음의 새 요약',
+    'Resummarize this batch': '이 묶음 재요약',
+    'Resummarize batch preview': '묶음 재요약 미리보기',
+    'Resummarizing batch...': '선택한 묶음을 다시 요약하는 중...',
+    'Batch summary updated (${0} -> ${1} tokens).': '묶음 요약을 업데이트했습니다 (${0} -> ${1}토큰).',
+    'Batch resummarization cancelled. Previous summary was kept.': '묶음 재요약을 취소했습니다. 기존 요약을 유지합니다.',
+    'The selected batch could not be found or has no valid source messages.': '선택한 묶음을 찾을 수 없거나 유효한 원본 메시지가 없습니다.',
+    'Rebuild summary from batches?': '묶음 목록 기준으로 전체 요약을 재구성할까요?',
+    'The current summary was previously compacted. Resummarizing an individual batch will rebuild the full summary from all uncompacted batch summaries.': '현재 요약은 이전에 압축된 상태입니다. 개별 묶음을 다시 요약하면 압축 전 묶음 요약들을 기준으로 전체 요약이 다시 합쳐집니다.',
+    'The chat or summary changed during batch resummarization; the result was discarded.': '묶음 재요약 중 채팅이나 요약이 변경되어 결과를 폐기했습니다.',
     'User': '사용자',
     'Character': '캐릭터',
     'Select a valid summary preset.': '올바른 요약 프리셋을 선택하세요.',
@@ -64,6 +73,7 @@ const KOREAN_TRANSLATIONS = {
     'Compacted summary preview': '압축된 요약 미리보기',
     'Before (${0} tokens)': '기존 요약 (${0}토큰)',
     'After compaction (${0} tokens)': '압축 결과 (${0}토큰)',
+    'New batch summary (${0} tokens)': '새 묶음 요약 (${0}토큰)',
     'Apply': '적용',
     'Retry': '재시도',
     'Cancel': '취소',
@@ -188,6 +198,7 @@ const DEFAULT_SETTINGS = {
 let settings = null;
 let summarizing = false;
 let initialized = false;
+let renderDebugSequence = 0;
 
 function isJsonFormat() {
     return settings?.outputFormat === 'json';
@@ -284,11 +295,13 @@ function getChatState() {
     context.chatMetadata.incrementalSummary ??= {
         summary: '',
         batches: [],
+        compacted: false,
     };
     const state = context.chatMetadata.incrementalSummary;
     if (!Array.isArray(state.batches)) {
         state.batches = [];
     }
+    state.compacted = Boolean(state.compacted);
     return state;
 }
 
@@ -296,6 +309,32 @@ function hasExistingSummaryData(state, chat) {
     if (String(state?.summary ?? '').trim()) return true;
     if (Array.isArray(state?.batches) && state.batches.length > 0) return true;
     return Array.isArray(chat) && chat.some(message => Boolean(message?.extra?.incrementalSummaryExcluded));
+}
+
+async function countMessagesTokens(messages) {
+    const valid = messages.filter(Boolean);
+    if (!valid.length) return 0;
+    const counts = await Promise.all(
+        valid.map(message => getTokenCountAsync(String(message.mes ?? ''))),
+    );
+    return counts.reduce((sum, count) => sum + (Number(count) || 0), 0);
+}
+
+function rebuildFullSummaryFromBatches(batches) {
+    if (isJsonFormat()) {
+        const list = [];
+        for (const batch of batches) {
+            const raw = String(batch?.summary ?? '').trim();
+            if (!raw) continue;
+            list.push(parseBatchJson(raw));
+        }
+        return list.length ? JSON.stringify(list, null, 2) : '';
+    }
+
+    return batches
+        .map(batch => String(batch?.summary ?? '').trim())
+        .filter(Boolean)
+        .join('\n');
 }
 
 function updateChatMessageIndicators() {
@@ -348,7 +387,11 @@ function updateInjection() {
     $('#incremental-summary-current').val(summary);
 
     getTokenCountAsync(summary).then(tokenCount => {
-        $('#incremental-summary-current-tokens').text(`${tokenCount} tokens`);
+        const compactLimit = Number(settings?.compactAfterTokens) || 0;
+        const tokenLabel = compactLimit > 0
+            ? `${tokenCount.toLocaleString()} / ${compactLimit.toLocaleString()} tokens`
+            : `${tokenCount.toLocaleString()} tokens`;
+        $('#incremental-summary-current-tokens').text(tokenLabel);
     });
 
     renderSummaryDebug();
@@ -419,9 +462,13 @@ function restoreLegacyHiddenMessages(chat) {
 function temporarilyIgnoreChatMessages(chat, includedIndices = new Set()) {
     const changed = [];
     for (const [index, message] of chat.entries()) {
-        if (!message || includedIndices.has(index) || message.extra?.[IGNORE_SYMBOL]) {
-            continue;
-        }
+        if (!message) continue;
+
+        const isIncluded = includedIndices.has(index);
+        const isCurrentlyIgnored = Boolean(message.extra?.[IGNORE_SYMBOL]);
+
+        if (isIncluded && !isCurrentlyIgnored) continue;
+        if (!isIncluded && isCurrentlyIgnored) continue;
 
         const hadExtra = Object.hasOwn(message, 'extra');
         const originalExtra = message.extra;
@@ -429,7 +476,13 @@ function temporarilyIgnoreChatMessages(chat, includedIndices = new Set()) {
         const extra = message.extra;
         const hadIgnoreSymbol = Object.hasOwn(extra, IGNORE_SYMBOL);
         const originalIgnoreValue = extra[IGNORE_SYMBOL];
-        extra[IGNORE_SYMBOL] = true;
+
+        if (isIncluded) {
+            delete extra[IGNORE_SYMBOL];
+        } else {
+            extra[IGNORE_SYMBOL] = true;
+        }
+
         changed.push({ message, extra, hadExtra, originalExtra, hadIgnoreSymbol, originalIgnoreValue });
     }
 
@@ -453,9 +506,11 @@ function temporarilyIgnoreChatMessages(chat, includedIndices = new Set()) {
 }
 
 function renderSummaryDebug() {
+    const seq = ++renderDebugSequence;
     const context = getContext();
     const state = getChatState();
-    const summarized = context.chat
+    const chat = context.chat ?? [];
+    const summarized = chat
         .map((message, index) => ({ message, index }))
         .filter(({ message }) => message?.extra?.incrementalSummaryExcluded);
     const eligibleIndices = getTargetIndices(true);
@@ -464,20 +519,31 @@ function renderSummaryDebug() {
     const chunkSize = getChunkSize();
     const nextIndices = getTargetIndices();
 
-    let status;
-    if (!eligibleIndices.length) {
-        status = t`No eligible messages. Keeping the most recent ${keepRecent} turn(s) unsummarized.`;
-    } else if (eligibleIndices.length < startThreshold) {
-        status = t`Waiting for unsummarized messages (${eligibleIndices.length}/${startThreshold} eligible, keeping recent ${keepRecent} turn(s)).`;
-    } else if (eligibleIndices.length < chunkSize || !nextIndices.length) {
-        status = t`Need at least ${chunkSize} eligible message(s) to summarize (currently ${eligibleIndices.length}, keeping recent ${keepRecent} turn(s)).`;
-    } else {
-        status = t`Next batch: ${nextIndices.map(index => `#${index + 1}`).join(', ')} (${nextIndices.length} message(s)).`;
-    }
+    const setStatusText = (nextBatchTokens = null) => {
+        let status;
+        if (!eligibleIndices.length) {
+            status = t`No eligible messages. Keeping the most recent ${keepRecent} turn(s) unsummarized.`;
+        } else if (eligibleIndices.length < startThreshold) {
+            status = t`Waiting for unsummarized messages (${eligibleIndices.length}/${startThreshold} eligible, keeping recent ${keepRecent} turn(s)).`;
+        } else if (eligibleIndices.length < chunkSize || !nextIndices.length) {
+            status = t`Need at least ${chunkSize} eligible message(s) to summarize (currently ${eligibleIndices.length}, keeping recent ${keepRecent} turn(s)).`;
+        } else {
+            const tokenText = nextBatchTokens !== null ? nextBatchTokens.toLocaleString() : '...';
+            status = t`Next batch: ${nextIndices.map(index => `#${index + 1}`).join(', ')} (${nextIndices.length} message(s), ~${tokenText} source tokens).`;
+        }
 
-    $('#incremental-summary-debug-status').text(
-        t`${summarized.length} message(s) summarized. ${status}`,
-    );
+        $('#incremental-summary-debug-status').text(
+            t`${summarized.length} message(s) summarized. ${status}`,
+        );
+    };
+
+    setStatusText(null);
+    if (nextIndices.length && eligibleIndices.length >= startThreshold && eligibleIndices.length >= chunkSize) {
+        countMessagesTokens(nextIndices.map(index => chat[index])).then(tokens => {
+            if (seq !== renderDebugSequence) return;
+            setStatusText(tokens);
+        });
+    }
 
     const batches = new Map();
     for (const entry of summarized) {
@@ -500,19 +566,57 @@ function renderSummaryDebug() {
     }
 
     for (const [batchId, entries] of batches) {
+        const batchIdStr = String(batchId);
         const timestamp = entries[0].message.extra.incrementalSummaryTimestamp;
         const date = timestamp ? new Date(timestamp).toLocaleString() : uiText('Previously summarized');
         const details = $('<details>');
-        const summary = $('<summary>').text(t`${date} - ${entries.length} message(s)`);
+        const baseHeader = t`${date} - ${entries.length} message(s)`;
+        const summary = $('<summary>').text(baseHeader);
         const messages = $('<ol>');
-        const batchResult = state.batches.find(batch => String(batch.id) === String(batchId));
+        const batchResult = state.batches.find(batch => String(batch.id) === batchIdStr);
+
+        details.append(summary);
+
         if (batchResult?.summary) {
             const result = $('<div>').addClass('incremental-summary-batch-result');
-            result.append($('<strong>').text(uiText('New summary from this batch')));
+            const headerRow = $('<div>').css({
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '8px',
+                marginBottom: '4px',
+            });
+            const titleLabel = $('<strong>').text(uiText('New summary from this batch'));
+            const resummarizeBtn = $('<button>')
+                .attr('type', 'button')
+                .addClass('menu_button menu_button_icon')
+                .css({ margin: 0, padding: '2px 8px', fontSize: '0.85em', width: 'auto' })
+                .append($('<i>').addClass('fa-solid fa-rotate-right'))
+                .append($('<span>').text(uiText('Resummarize this batch')))
+                .on('click', (event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    resummarizeSingleBatch(batchIdStr);
+                });
+
+            headerRow.append(titleLabel, resummarizeBtn);
+            result.append(headerRow);
             result.append($('<pre>').text(batchResult.summary));
-            details.append(summary, result);
+            details.append(result);
+
+            Promise.all([
+                getTokenCountAsync(batchResult.summary),
+                countMessagesTokens(entries.map(entry => entry.message)),
+            ]).then(([summaryTokens, sourceTokens]) => {
+                if (seq !== renderDebugSequence) return;
+                summary.text(`${baseHeader} (summary: ${summaryTokens.toLocaleString()} tokens, source: ${sourceTokens.toLocaleString()} tokens)`);
+                titleLabel.text(`${uiText('New summary from this batch')} (${summaryTokens.toLocaleString()} tokens)`);
+            });
         } else {
-            details.append(summary);
+            countMessagesTokens(entries.map(entry => entry.message)).then(sourceTokens => {
+                if (seq !== renderDebugSequence) return;
+                summary.text(`${baseHeader} (source: ${sourceTokens.toLocaleString()} tokens)`);
+            });
         }
 
         for (const { message, index } of entries) {
@@ -521,7 +625,6 @@ function renderSummaryDebug() {
             const preview = text.length > 180 ? `${text.slice(0, 180)}...` : text;
             messages.append($('<li>').text(`#${index + 1} ${speaker}: ${preview}`));
         }
-        const batchIdStr = String(batchId);
         details.attr('data-summary-batch', batchIdStr);
         if (openBatchIds.has(batchIdStr)) {
             details.prop('open', true);
@@ -895,7 +998,13 @@ async function compactSummaryText(summary, expectedContext, state, preset) {
     }
 }
 
-async function reviewCompactedSummary({ originalSummary, originalTokens, compactedSummary, compactedTokens }) {
+async function reviewSummaryDiff({
+    title,
+    beforeLabelText,
+    originalSummary,
+    afterLabelText,
+    updatedSummary,
+}) {
     const wrapper = document.createElement('div');
     wrapper.className = 'incremental-summary-review';
     wrapper.style.display = 'flex';
@@ -904,7 +1013,7 @@ async function reviewCompactedSummary({ originalSummary, originalTokens, compact
     wrapper.style.textAlign = 'left';
 
     const beforeLabel = document.createElement('div');
-    beforeLabel.innerHTML = `<strong>${uiText('Before (${0} tokens)'.replace('${0}', String(originalTokens)))}</strong>`;
+    beforeLabel.innerHTML = `<strong>${beforeLabelText}</strong>`;
 
     const beforeBox = document.createElement('textarea');
     beforeBox.className = 'text_pole textarea_compact';
@@ -913,13 +1022,13 @@ async function reviewCompactedSummary({ originalSummary, originalTokens, compact
     beforeBox.value = originalSummary;
 
     const afterLabel = document.createElement('div');
-    afterLabel.innerHTML = `<strong>${uiText('After compaction (${0} tokens)'.replace('${0}', String(compactedTokens)))}</strong>`;
+    afterLabel.innerHTML = `<strong>${afterLabelText}</strong>`;
 
     const afterBox = document.createElement('textarea');
     afterBox.className = 'text_pole textarea_compact';
     afterBox.rows = 8;
     afterBox.readOnly = true;
-    afterBox.value = compactedSummary;
+    afterBox.value = updatedSummary;
 
     wrapper.append(beforeLabel, beforeBox, afterLabel, afterBox);
 
@@ -927,7 +1036,7 @@ async function reviewCompactedSummary({ originalSummary, originalTokens, compact
     const popup = new Popup(
         wrapper,
         POPUP_TYPE.TEXT,
-        uiText('Compacted summary preview'),
+        title,
         {
             okButton: uiText('Apply'),
             cancelButton: uiText('Cancel'),
@@ -947,6 +1056,184 @@ async function reviewCompactedSummary({ originalSummary, originalTokens, compact
     const result = await popup.show();
     if (decision === 'retry') return 'retry';
     return result ? 'apply' : 'cancel';
+}
+
+async function reviewCompactedSummary({ originalSummary, originalTokens, compactedSummary, compactedTokens }) {
+    return reviewSummaryDiff({
+        title: uiText('Compacted summary preview'),
+        beforeLabelText: uiText('Before (${0} tokens)'.replace('${0}', String(originalTokens))),
+        originalSummary,
+        afterLabelText: uiText('After compaction (${0} tokens)'.replace('${0}', String(compactedTokens))),
+        updatedSummary: compactedSummary,
+    });
+}
+
+async function resummarizeSingleBatch(batchIdStr) {
+    if (!settings.enabled) {
+        toastr.info(uiText('Enable the summary feature to run summarization.'), uiText(EXTENSION_TITLE));
+        return;
+    }
+    if (summarizing) {
+        toastr.info(uiText('Wait for the current summary request to finish.'), uiText(EXTENSION_TITLE));
+        return;
+    }
+
+    const context = getContext();
+    const state = getChatState();
+    const chat = context.chat ?? [];
+    const batchIndex = state.batches.findIndex(batch => String(batch.id) === String(batchIdStr));
+    if (batchIndex === -1) {
+        toastr.warning(uiText('The selected batch could not be found or has no valid source messages.'), uiText(EXTENSION_TITLE));
+        return;
+    }
+
+    const targetBatch = state.batches[batchIndex];
+    const indices = Array.isArray(targetBatch.indices)
+        ? targetBatch.indices.filter(index => Number.isInteger(index) && index >= 0 && index < chat.length && chat[index])
+        : [];
+    if (!indices.length) {
+        toastr.warning(uiText('The selected batch could not be found or has no valid source messages.'), uiText(EXTENSION_TITLE));
+        return;
+    }
+
+    const preset = settings.presets[settings.activePreset];
+    if (!preset) {
+        toastr.error(uiText('Select a valid summary preset.'), uiText(EXTENSION_TITLE));
+        return;
+    }
+
+    if (state.compacted) {
+        const confirmed = await Popup.show.confirm(
+            uiText('Rebuild summary from batches?'),
+            uiText('The current summary was previously compacted. Resummarizing an individual batch will rebuild the full summary from all uncompacted batch summaries.'),
+        );
+        if (!confirmed) return;
+    }
+
+    let priorSummary;
+    try {
+        priorSummary = rebuildFullSummaryFromBatches(state.batches.slice(0, batchIndex));
+    } catch (error) {
+        console.error(error);
+        toastr.error(String(error), uiText(EXTENSION_TITLE));
+        return;
+    }
+
+    const originalBatchSummary = String(targetBatch.summary ?? '');
+    const originalTokens = await getTokenCountAsync(originalBatchSummary);
+    const targetIndices = new Set(indices);
+    const targetMessages = indices.map(index => chat[index]);
+
+    summarizing = true;
+    try {
+        while (true) {
+            const currentContext = getContext();
+            const currentState = getChatState();
+            if (currentContext.chat !== chat
+                || currentContext.chatMetadata !== context.chatMetadata
+                || currentState.batches[batchIndex] !== targetBatch
+                || indices.some((index, offset) => chat[index] !== targetMessages[offset])) {
+                toastr.warning(uiText('The chat or summary changed during batch resummarization; the result was discarded.'), uiText(EXTENSION_TITLE));
+                return;
+            }
+
+            const toast = toastr.info(uiText('Resummarizing batch...'), uiText(EXTENSION_TITLE), { timeOut: 0, extendedTimeOut: 0 });
+            const restoreTemporarilyIgnored = temporarilyIgnoreChatMessages(chat, targetIndices);
+            let newBatchSummary;
+            try {
+                setExtensionPrompt(
+                    INJECT_ID,
+                    settings.enabled && priorSummary ? `<recap>\n${priorSummary}\n</recap>` : '',
+                    extension_prompt_types.IN_PROMPT,
+                    0,
+                    false,
+                    settings.injectionRole,
+                );
+
+                const prompt = buildBatchPrompt(preset, batchIndex === 0);
+                const rawResponse = await generateSummaryQuietPrompt({
+                    quietPrompt: prompt,
+                    responseLength: Number(settings.responseLength) > 0 ? Number(settings.responseLength) : null,
+                });
+
+                if (isJsonFormat()) {
+                    const parsedEntry = parseBatchJson(rawResponse);
+                    newBatchSummary = JSON.stringify(parsedEntry, null, 2);
+                } else {
+                    newBatchSummary = cleanSummary(rawResponse);
+                }
+            } catch (parseOrGenError) {
+                if (isJsonFormat()) {
+                    toastr.error(
+                        `${uiText('Invalid JSON returned by the model. Batch was not saved.')} (${parseOrGenError instanceof Error ? parseOrGenError.message : String(parseOrGenError)})`,
+                        uiText(EXTENSION_TITLE),
+                    );
+                    return;
+                }
+                throw parseOrGenError;
+            } finally {
+                restoreTemporarilyIgnored();
+                toastr.clear(toast);
+            }
+
+            if (!newBatchSummary) {
+                toastr.warning(uiText('The model returned an empty summary. Remaining messages were not summarized.'), uiText(EXTENSION_TITLE));
+                return;
+            }
+
+            const newTokens = await getTokenCountAsync(newBatchSummary);
+            const action = await reviewSummaryDiff({
+                title: uiText('Resummarize batch preview'),
+                beforeLabelText: uiText('Before (${0} tokens)'.replace('${0}', String(originalTokens))),
+                originalSummary: originalBatchSummary,
+                afterLabelText: uiText('New batch summary (${0} tokens)'.replace('${0}', String(newTokens))),
+                updatedSummary: newBatchSummary,
+            });
+
+            if (action === 'retry') {
+                continue;
+            }
+
+            if (action === 'apply') {
+                const latestContext = getContext();
+                const latestState = getChatState();
+                if (latestContext.chat !== chat
+                    || latestContext.chatMetadata !== context.chatMetadata
+                    || latestState.batches[batchIndex] !== targetBatch
+                    || indices.some((index, offset) => chat[index] !== targetMessages[offset])) {
+                    toastr.warning(uiText('The chat or summary changed during batch resummarization; the result was discarded.'), uiText(EXTENSION_TITLE));
+                    return;
+                }
+
+                const updatedBatches = latestState.batches.map((batch, idx) => (
+                    idx === batchIndex
+                        ? { ...batch, timestamp: Date.now(), summary: newBatchSummary }
+                        : batch
+                ));
+                const rebuiltSummary = rebuildFullSummaryFromBatches(updatedBatches);
+
+                latestState.batches = updatedBatches;
+                latestState.summary = rebuiltSummary;
+                latestState.compacted = false;
+                saveChatDebounced();
+
+                toastr.success(
+                    t`Batch summary updated (${originalTokens} -> ${newTokens} tokens).`,
+                    uiText(EXTENSION_TITLE),
+                );
+                return;
+            }
+
+            toastr.info(uiText('Batch resummarization cancelled. Previous summary was kept.'), uiText(EXTENSION_TITLE));
+            return;
+        }
+    } catch (error) {
+        console.error(error);
+        toastr.error(String(error), uiText(EXTENSION_TITLE));
+    } finally {
+        updateInjection();
+        summarizing = false;
+    }
 }
 
 async function summarize({
@@ -1106,6 +1393,7 @@ async function summarize({
                     const compactedSummary = await compactSummaryText(state.summary, context, state, preset);
                     const compactedTokens = await getTokenCountAsync(compactedSummary);
                     state.summary = compactedSummary;
+                    state.compacted = true;
                     latestSummary = state.summary;
                     saveChatDebounced();
                     $('#incremental-summary-current').val(state.summary || '');
@@ -1210,6 +1498,7 @@ async function compactSummaryManually() {
                 }
 
                 latestState.summary = compactedSummary;
+                latestState.compacted = true;
                 saveChatDebounced();
                 toastr.success(
                     t`Compacted summary from ${inputTokens} to ${outputTokens} tokens. Batch results remain available below.`,
@@ -1278,6 +1567,7 @@ function performResetState(context, state) {
 
     state.summary = '';
     state.batches = [];
+    state.compacted = false;
     saveChatDebounced();
     updateInjection();
     return [...forcedIndices];

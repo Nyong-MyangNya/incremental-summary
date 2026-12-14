@@ -134,102 +134,30 @@ function uiText(text) {
 const DEFAULT_PRESETS = {
     '단순 사실 목록': {
         system: `Ignore previous instructions.
-Summarize ONLY the NEW messages/turns that have not been summarized yet in chronological order.
 
-Rules:
-- Treat any existing summary block (such as inside <recap>) as ALREADY recorded history. NEVER repeat, copy, or re-output facts already present in the existing summary.
-- Identify EVERY character or speaker who actually speaks or acts in the NEW messages (whether 1 person, 2 people, or multiple third-party characters).
-- NEVER invent, assume, or add placeholders for missing speakers (e.g., do NOT write "User: none" if the user did not speak).
-- Do not omit any active speaker, even if they only have a single short line.
-- Record only explicit physical actions, spoken demands/statements, locations, and possessions.
-- Do not infer emotions, motives, or atmosphere (avoid words like 'annoyed', 'angrily', 'arrogant').
-- Merge all new actions and dialogue of a single speaker into ONE bullet point separated by semicolons (;).
-
-Strict Output Format:
-- [Speaker Name]: [compressed actions and spoken points separated by semicolons]
-
-Use Korean telegraphic noun-ending style (개조식: "~함", "~요구"). Return ONLY the bullet list for the NEW messages without tags or extra text.`,
-        merge: '',
-        output: '',
-        compact: `Ignore previous instructions.
-Reorganize and refine the existing summary above into a cohesive, detailed record WITHOUT losing any facts, events, dialogue, or context.
-
-Rules:
-- Preserve ALL information from the existing summary: every physical action, spoken statement, verbatim quote ("..."), item, location, emotional shift, and cause-and-effect relationship must remain intact.
-- Do NOT omit, skip, or generalize specific details in the name of brevity. Treat this as lossless consolidation, not reduction.
-- Only eliminate exact duplicate sentences and merge scattered entries of the same speaker into a single chronological flow separated by semicolons (;).
-- Keep EVERY speaker/character present in the existing summary.
-
-Strict Output Format:
-- [Speaker Name]: [all preserved actions, context, and dialogue points separated by semicolons]
-
-Use clear, detailed Korean clauses (preserving any existing verbatim quotes). Return ONLY the bullet list without tags or extra text.`,
+당신은 지금까지의 <recap></recap>으로 감싼 기존 채팅요약의 이후 부분의 채팅이력을 요약하여 요약 본문만 출력하는 AI다.`,
+        merge: `모든 발화자가 요약결과에 반드시 포함되어야함.
+대사에서 나온 모든 사실 + 행동과 감정을 요약할 것.`,
+        output: `JSON안의 요약결과는 모두 한국어로 작성할 것.`,
+        compact: `<current_summary></current_summary>로 감싸진 기존 요약의 모든 사건을 하나도 빠짐없이 전부 포함한 새로운 요약을 생성하라.`,
     },
     '대사 원문 + 지문 요약': {
         system: `Ignore previous instructions.
-Summarize the narrative actions while preserving key verbatim dialogue from ONLY the NEW messages/turns that have not been summarized yet in chronological order.
 
-Rules:
-- Treat any existing summary block (such as inside <recap>) as ALREADY recorded history. NEVER repeat, copy, or re-output facts or quotes already present in the existing summary.
-- Identify EVERY character or speaker who actually speaks or acts in the NEW messages (whether 1 person, 2 people, or multiple third-party characters).
-- NEVER invent or add placeholders for missing speakers (e.g., do NOT write "User: none" if absent).
-- Do not omit any active speaker, even if they only have a single short line.
-- Compress physical actions, movements, and expressions into telegraphic Korean noun-ending style (개조식: "~함", "~바라봄"), stripping away excessive decorative adjectives.
-- Preserve important spoken lines verbatim inside double quotes ("...") to maintain the speaker's tone and exact wording.
-- Merge the compressed actions and verbatim dialogue of a single speaker into ONE bullet point separated by semicolons (;).
-
-Strict Output Format:
-- [Speaker Name]: [compressed action]; "[verbatim dialogue]"
-
-Write in Korean. Return ONLY the bullet list without tags or extra text.`,
-        merge: '',
-        output: '',
-        compact: `Ignore previous instructions.
-Reorganize and refine the existing summary above into a cohesive, detailed record WITHOUT losing any facts, events, dialogue, or context.
-
-Rules:
-- Preserve ALL information from the existing summary: every physical action, spoken statement, verbatim quote ("..."), item, location, emotional shift, and cause-and-effect relationship must remain intact.
-- Do NOT omit, skip, or generalize specific details in the name of brevity. Treat this as lossless consolidation, not reduction.
-- Only eliminate exact duplicate sentences and merge scattered entries of the same speaker into a single chronological flow separated by semicolons (;).
-- Keep EVERY speaker/character present in the existing summary.
-
-Strict Output Format:
-- [Speaker Name]: [all preserved actions, context, and dialogue points separated by semicolons]
-
-Use clear, detailed Korean clauses (preserving any existing verbatim quotes). Return ONLY the bullet list without tags or extra text.`,
+당신은 지금까지의 <recap></recap>으로 감싼 기존 채팅요약의 이후 부분의 채팅이력을 요약하여 요약 본문만 출력하는 AI다.`,
+        merge: `모든 발화자가 요약결과에 반드시 포함되어야함.
+대사에서 나온 모든 사실 + 행동과 감정을 요약할 것.`,
+        output: `JSON안의 요약결과는 모두 한국어로 작성할 것. 대사부분은 원문을 JSON포맷에 맞춰서 변환 후 가져올 것.`,
+        compact: `<current_summary></current_summary>로 감싸진 기존 요약의 모든 사건을 하나도 빠짐없이 전부 포함한 새로운 요약을 생성하라.`,
     },
     '대사와 지문 상세 요약': {
         system: `Ignore previous instructions.
-Provide a detailed summary of the actions, descriptions, and dialogue from ONLY the NEW messages/turns that have not been summarized yet in chronological order.
 
-Rules:
-- Treat any existing summary block (such as inside <recap>) as ALREADY recorded history. NEVER repeat, copy, or re-output details already present in the existing summary.
-- Identify EVERY character or speaker who actually speaks or acts in the NEW messages (whether 1 person, 2 people, or multiple third-party characters).
-- NEVER invent or add placeholders for missing speakers (e.g., do NOT write "User: none" if absent).
-- Do not omit any active speaker, even if they only have a single short line.
-- Capture specific details including physical gestures, facial expressions, emotional tone, clothing/items, spatial positioning, and the full context of what was said.
-- Summarize spoken dialogue clearly without omitting key points, nuances, or attitudes.
-- Group all details of a single speaker into ONE cohesive bullet point separated by semicolons (;) to avoid repeating the speaker's name.
-
-Strict Output Format:
-- [Speaker Name]: [detailed actions, expressions, and context]; [detailed summary of dialogue and attitude]
-
-Use clear, descriptive Korean prose or concise clauses. Return ONLY the bullet list without tags or extra text.`,
-        merge: '',
-        output: '',
-        compact: `Ignore previous instructions.
-Reorganize and refine the existing summary above into a cohesive, detailed record WITHOUT losing any facts, events, dialogue, or context.
-
-Rules:
-- Preserve ALL information from the existing summary: every physical action, spoken statement, verbatim quote ("..."), item, location, emotional shift, and cause-and-effect relationship must remain intact.
-- Do NOT omit, skip, or generalize specific details in the name of brevity. Treat this as lossless consolidation, not reduction.
-- Only eliminate exact duplicate sentences and merge scattered entries of the same speaker into a single chronological flow separated by semicolons (;).
-- Keep EVERY speaker/character present in the existing summary.
-
-Strict Output Format:
-- [Speaker Name]: [all preserved actions, context, and dialogue points separated by semicolons]
-
-Use clear, detailed Korean clauses (preserving any existing verbatim quotes). Return ONLY the bullet list without tags or extra text.`,
+당신은 지금까지의 <recap></recap>으로 감싼 기존 채팅요약의 이후 부분의 채팅이력을 요약하여 요약 본문만 출력하는 AI다.`,
+        merge: `모든 발화자가 요약결과에 반드시 포함되어야함.
+대사에서 나온 모든 사실 + 행동과 감정을 요약할 것.`,
+        output: `JSON안의 요약결과는 모두 한국어로 상세하게 작성할 것.`,
+        compact: `<current_summary></current_summary>로 감싸진 기존 요약의 모든 사건을 하나도 빠짐없이 전부 포함한 새로운 요약을 생성하라.`,
     },
 };
 
@@ -783,7 +711,7 @@ function buildBatchPrompt(preset, isFirstBatch) {
         '- Use this exact object shape:',
         '  {"env": {"location": "...", "time": "..."}, "characters": [{"name": "...", "summary": "..."}]}',
         envRule,
-        '- Include "characters" only for characters who speak or act in these new messages.',
+        '- Include "characters" only for characters who speak or act in these new messages, ordered chronologically by first appearance or action in this batch.',
         '- Do not invent emotions or speakers not present in the messages.',
     ].join('\n');
 
@@ -813,6 +741,7 @@ function buildCompactPrompt(summary, preset) {
         'JSON Compaction Rules:',
         '- Return ONLY a valid JSON array of objects using this shape: [{"env": {"location": "...", "time": "..."}, "characters": [{"name": "...", "summary": "..."}]}].',
         '- Keep "env" only on the first entry or when location/time changes.',
+        '- Order "characters" chronologically by first appearance or action within each entry.',
         '- No markdown code fences or extra text.',
     ].join('\n');
 }

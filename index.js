@@ -84,6 +84,13 @@ const KOREAN_TRANSLATIONS = {
     'Enable the summary feature to compact the summary.': '요약 기능을 켜야 요약을 압축할 수 있습니다.',
     'Enable the summary feature to reset and resummarize.': '요약 기능을 켜야 초기화 후 다시 요약할 수 있습니다.',
     'Enable summary feature': '요약 기능 사용',
+    'Output format': '출력 형식',
+    'Plain Text': '일반 텍스트',
+    'JSON': 'JSON',
+    'Change output format and resummarize?': '출력 형식을 바꾸고 새로 요약할까요?',
+    'Existing summary formats would be mixed. Switching format will reset the current summary in this chat and resummarize from the beginning.': '기존 요약과 새 형식이 섞이는 것을 막기 위해 현재 채팅의 요약을 초기화하고 처음부터 다시 요약합니다.',
+    'Invalid JSON returned by the model. Batch was not saved.': '모델이 올바르지 않은 JSON을 반환했습니다. 해당 묶음은 저장하지 않았습니다.',
+    'Invalid JSON returned during compaction. Compaction was aborted.': '압축 중 모델이 올바르지 않은 JSON을 반환했습니다. 압축을 중단했습니다.',
     'Current chat summary': '현재 채팅 요약',
     'No summary has been generated for this chat yet.': '이 채팅의 요약이 아직 없습니다.',
     'Summarized source messages': '요약된 원본 메시지',
@@ -233,6 +240,7 @@ const LEGACY_PRESET_ALIASES = {
 
 const DEFAULT_SETTINGS = {
     enabled: true,
+    outputFormat: 'text',
     chunkSize: 10,
     keepRecent: 2,
     resummarizeTurnsPerBatch: 0,
@@ -246,6 +254,10 @@ const DEFAULT_SETTINGS = {
 let settings = null;
 let summarizing = false;
 let initialized = false;
+
+function isJsonFormat() {
+    return settings?.outputFormat === 'json';
+}
 
 function normalizeSettings() {
     const saved = extension_settings[MODULE_ID] ?? {};
@@ -280,9 +292,11 @@ function normalizeSettings() {
 
     const savedSettings = { ...saved };
     delete savedSettings.summaryTailChars;
+    const outputFormat = saved.outputFormat === 'json' ? 'json' : 'text';
     settings = {
         ...DEFAULT_SETTINGS,
         ...savedSettings,
+        outputFormat,
         activePreset: LEGACY_PRESET_ALIASES[saved.activePreset] ?? saved.activePreset ?? DEFAULT_SETTINGS.activePreset,
         presets,
     };
@@ -312,6 +326,12 @@ function getChatState() {
         state.batches = [];
     }
     return state;
+}
+
+function hasExistingSummaryData(state, chat) {
+    if (String(state?.summary ?? '').trim()) return true;
+    if (Array.isArray(state?.batches) && state.batches.length > 0) return true;
+    return Array.isArray(chat) && chat.some(message => Boolean(message?.extra?.incrementalSummaryExcluded));
 }
 
 function updateChatMessageIndicators() {
@@ -362,7 +382,7 @@ function updateInjection() {
     const state = getChatState();
     const summary = state.summary || '';
     $('#incremental-summary-current').val(summary);
-    
+
     getTokenCountAsync(summary).then(tokenCount => {
         $('#incremental-summary-current-tokens').text(`${tokenCount} tokens`);
     });
@@ -588,6 +608,209 @@ function cleanSummary(text) {
         .trim();
 }
 
+function extractJsonCandidate(rawText) {
+    let cleaned = cleanSummary(rawText);
+    const fencedMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+    if (fencedMatch) {
+        cleaned = fencedMatch[1].trim();
+    }
+
+    const firstBrace = cleaned.indexOf('{');
+    const firstBracket = cleaned.indexOf('[');
+    let start = -1;
+    if (firstBrace !== -1 && firstBracket !== -1) {
+        start = Math.min(firstBrace, firstBracket);
+    } else {
+        start = Math.max(firstBrace, firstBracket);
+    }
+    if (start === -1) {
+        return cleaned;
+    }
+
+    const lastBrace = cleaned.lastIndexOf('}');
+    const lastBracket = cleaned.lastIndexOf(']');
+    const end = Math.max(lastBrace, lastBracket);
+    if (end <= start) {
+        return cleaned.slice(start);
+    }
+
+    return cleaned.slice(start, end + 1).trim();
+}
+
+function parseBatchJson(rawText) {
+    const candidate = extractJsonCandidate(rawText);
+    if (!candidate) {
+        throw new Error('Empty JSON output.');
+    }
+
+    let parsed;
+    try {
+        parsed = JSON.parse(candidate);
+    } catch (error) {
+        throw new Error(`Malformed JSON: ${error instanceof Error ? error.message : String(error)}`);
+    }
+
+    const entry = Array.isArray(parsed)
+        ? (parsed.length === 1 && parsed[0] && typeof parsed[0] === 'object' ? parsed[0] : null)
+        : (parsed && typeof parsed === 'object' ? parsed : null);
+
+    if (!entry) {
+        throw new Error('JSON output must be a single object representing this batch.');
+    }
+
+    const normalized = {};
+    if (entry.env && typeof entry.env === 'object' && !Array.isArray(entry.env)) {
+        const env = {};
+        if (typeof entry.env.location === 'string' && entry.env.location.trim()) {
+            env.location = entry.env.location.trim();
+        }
+        if (typeof entry.env.time === 'string' && entry.env.time.trim()) {
+            env.time = entry.env.time.trim();
+        }
+        if (Object.keys(env).length > 0) {
+            normalized.env = env;
+        }
+    }
+
+    if (Array.isArray(entry.characters)) {
+        const characters = entry.characters
+            .filter(item => item && typeof item === 'object')
+            .map(item => ({
+                name: typeof item.name === 'string' ? item.name.trim() : '',
+                summary: typeof item.summary === 'string' ? item.summary.trim() : '',
+            }))
+            .filter(item => item.name && item.summary);
+        if (characters.length > 0) {
+            normalized.characters = characters;
+        }
+    }
+
+    if (!normalized.env && !normalized.characters) {
+        throw new Error('JSON batch contains neither valid "env" nor valid "characters".');
+    }
+
+    return normalized;
+}
+
+function appendJsonBatchToSummary(existingSummary, batchEntry) {
+    let list = [];
+    if (String(existingSummary ?? '').trim()) {
+        const parsedExisting = JSON.parse(extractJsonCandidate(existingSummary));
+        if (!Array.isArray(parsedExisting)) {
+            throw new Error('Existing summary is not a JSON array.');
+        }
+        list = parsedExisting;
+    }
+    list.push(batchEntry);
+    return JSON.stringify(list, null, 2);
+}
+
+function parseCompactedJsonSummary(rawText) {
+    const candidate = extractJsonCandidate(rawText);
+    const parsed = JSON.parse(candidate);
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+        throw new Error('Compacted JSON must be a non-empty array.');
+    }
+
+    const normalizedList = [];
+    for (const item of parsed) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) {
+            throw new Error('Each item in compacted JSON array must be an object.');
+        }
+        const entry = {};
+        if (item.env && typeof item.env === 'object' && !Array.isArray(item.env)) {
+            const env = {};
+            if (typeof item.env.location === 'string' && item.env.location.trim()) {
+                env.location = item.env.location.trim();
+            }
+            if (typeof item.env.time === 'string' && item.env.time.trim()) {
+                env.time = item.env.time.trim();
+            }
+            if (Object.keys(env).length > 0) {
+                entry.env = env;
+            }
+        }
+        if (Array.isArray(item.characters)) {
+            const characters = item.characters
+                .filter(c => c && typeof c === 'object')
+                .map(c => ({
+                    name: typeof c.name === 'string' ? c.name.trim() : '',
+                    summary: typeof c.summary === 'string' ? c.summary.trim() : '',
+                }))
+                .filter(c => c.name && c.summary);
+            if (characters.length > 0) {
+                entry.characters = characters;
+            }
+        }
+        if (entry.env || entry.characters) {
+            normalizedList.push(entry);
+        }
+    }
+
+    if (normalizedList.length === 0) {
+        throw new Error('Compacted JSON array has no valid entries.');
+    }
+
+    return JSON.stringify(normalizedList, null, 2);
+}
+
+function buildBatchPrompt(preset, isFirstBatch) {
+    const basePrompt = [
+        preset.system,
+        '',
+        preset.merge,
+        '',
+        preset.output,
+    ].join('\n').trim();
+
+    if (!isJsonFormat()) {
+        return basePrompt;
+    }
+
+    const envRule = isFirstBatch
+        ? '- Include "env": {"location": "...", "time": "..."} for this starting batch if location or time is known.'
+        : '- Include "env": {"location": "...", "time": "..."} ONLY if location or time changed in these new messages; omit "env" if unchanged.';
+
+    const jsonInstructions = [
+        'JSON Output Rules:',
+        '- Return ONLY a valid JSON object (no markdown code fences, no extra text).',
+        '- Use this exact object shape:',
+        '  {"env": {"location": "...", "time": "..."}, "characters": [{"name": "...", "summary": "..."}]}',
+        envRule,
+        '- Include "characters" only for characters who speak or act in these new messages.',
+        '- Do not invent emotions or speakers not present in the messages.',
+    ].join('\n');
+
+    return `${basePrompt}\n\n${jsonInstructions}`;
+}
+
+function buildCompactPrompt(summary, preset) {
+    const baseCompact = [
+        'You are compacting an existing factual summary, not summarizing chat messages.',
+        'Use only facts present in the complete summary below. Preserve the important established facts, changes, relationships, and current state. Do not invent, infer, or add facts.',
+        '',
+        `<current_summary>\n${summary}\n</current_summary>`,
+        '',
+        settings.compactAfterTokens > 0
+            ? `Aim to keep the result below ${settings.compactAfterTokens} tokens.`
+            : '',
+        preset.compact,
+    ].join('\n').trim();
+
+    if (!isJsonFormat()) {
+        return baseCompact;
+    }
+
+    return [
+        baseCompact,
+        '',
+        'JSON Compaction Rules:',
+        '- Return ONLY a valid JSON array of objects using this shape: [{"env": {"location": "...", "time": "..."}, "characters": [{"name": "...", "summary": "..."}]}].',
+        '- Keep "env" only on the first entry or when location/time changes.',
+        '- No markdown code fences or extra text.',
+    ].join('\n');
+}
+
 async function generateSummaryQuietPrompt(options) {
     const useAssistantOutputSequence = power_user.instruct.enabled && main_api !== 'openai';
     const instruct = power_user.instruct;
@@ -666,21 +889,15 @@ async function compactSummaryText(summary, expectedContext, state, preset) {
             settings.injectionRole,
         );
 
-        const prompt = [
-            'You are compacting an existing factual summary, not summarizing chat messages.',
-            'Use only facts present in the complete summary below. Preserve the important established facts, changes, relationships, and current state. Do not invent, infer, or add facts.',
-            '',
-            `<current_summary>\n${summary}\n</current_summary>`,
-            '',
-            settings.compactAfterTokens > 0
-                ? `Aim to keep the result below ${settings.compactAfterTokens} tokens.`
-                : '',
-            preset.compact,
-        ].join('\n');
-        const compactedSummary = cleanSummary(await generateSummaryQuietPrompt({
+        const prompt = buildCompactPrompt(summary, preset);
+        const rawCompacted = await generateSummaryQuietPrompt({
             quietPrompt: prompt,
             responseLength: Number(settings.responseLength) > 0 ? Number(settings.responseLength) : null,
-        }));
+        });
+
+        const compactedSummary = isJsonFormat()
+            ? parseCompactedJsonSummary(rawCompacted)
+            : cleanSummary(rawCompacted);
 
         if (!compactedSummary) {
             throw new Error('The model returned an empty compacted summary.');
@@ -797,13 +1014,8 @@ async function summarize({ allAtOnce = false, turnsPerBatch = 0, forcedIndices =
             const targetIndices = new Set(indices);
             const targetMessages = indices.map(index => chat[index]);
             const originalSummary = state.summary || '';
-            const prompt = [
-                preset.system,
-                '',
-                preset.merge,
-                '',
-                preset.output,
-            ].join('\n');
+            const isFirstBatch = !originalSummary.trim() && (!Array.isArray(state.batches) || state.batches.length === 0);
+            const prompt = buildBatchPrompt(preset, isFirstBatch);
 
             const restoreTemporarilyIgnored = temporarilyIgnoreChatMessages(chat, targetIndices);
             let batchSummary;
@@ -817,10 +1029,26 @@ async function summarize({ allAtOnce = false, turnsPerBatch = 0, forcedIndices =
                     settings.injectionRole,
                 );
 
-                batchSummary = cleanSummary(await generateSummaryQuietPrompt({
+                const rawResponse = await generateSummaryQuietPrompt({
                     quietPrompt: prompt,
                     responseLength: Number(settings.responseLength) > 0 ? Number(settings.responseLength) : null,
-                }));
+                });
+
+                if (isJsonFormat()) {
+                    const parsedEntry = parseBatchJson(rawResponse);
+                    batchSummary = JSON.stringify(parsedEntry, null, 2);
+                } else {
+                    batchSummary = cleanSummary(rawResponse);
+                }
+            } catch (parseOrGenError) {
+                if (isJsonFormat()) {
+                    toastr.error(
+                        `${uiText('Invalid JSON returned by the model. Batch was not saved.')} (${parseOrGenError instanceof Error ? parseOrGenError.message : String(parseOrGenError)})`,
+                        uiText(EXTENSION_TITLE),
+                    );
+                    break;
+                }
+                throw parseOrGenError;
             } finally {
                 restoreTemporarilyIgnored();
             }
@@ -838,6 +1066,10 @@ async function summarize({ allAtOnce = false, turnsPerBatch = 0, forcedIndices =
                 break;
             }
 
+            const nextSummary = isJsonFormat()
+                ? appendJsonBatchToSummary(originalSummary, JSON.parse(batchSummary))
+                : [originalSummary, batchSummary].filter(Boolean).join('\n');
+
             const batchId = Date.now();
             for (const index of indices) {
                 const message = chat[index];
@@ -852,7 +1084,7 @@ async function summarize({ allAtOnce = false, turnsPerBatch = 0, forcedIndices =
                 remainingForcedIndices.delete(index);
             }
 
-            state.summary = [originalSummary, batchSummary].filter(Boolean).join('\n');
+            state.summary = nextSummary;
             state.batches.push({
                 id: batchId,
                 timestamp: batchId,
@@ -1010,28 +1242,7 @@ async function onChatEvent() {
     await summarize();
 }
 
-async function resetAndResummarize() {
-    if (!settings.enabled) {
-        toastr.info(uiText('Enable the summary feature to reset and resummarize.'), uiText(EXTENSION_TITLE));
-        return;
-    }
-    if (summarizing) {
-        toastr.info(uiText('Wait for the current summary request to finish.'), uiText(EXTENSION_TITLE));
-        return;
-    }
-
-    const turnsPerBatch = Math.max(0, Math.floor(Number(settings.resummarizeTurnsPerBatch) || 0));
-    const confirmMessage = turnsPerBatch > 0
-        ? t`This clears the current summary and re-enables its source messages. Eligible history will be resummarized incrementally in batches of ${turnsPerBatch} turn(s).`
-        : uiText('This clears the current summary and re-enables its source messages. History older than the configured recent turns is sent in one request. Very long chats may exceed the model context limit.');
-    const confirmed = await Popup.show.confirm(
-        uiText('Reset and summarize from the beginning?'),
-        confirmMessage,
-    );
-    if (!confirmed) return;
-
-    const context = getContext();
-    const state = getChatState();
+function performResetState(context, state) {
     restoreLegacyHiddenMessages(context.chat);
     const batchSourceIndices = new Set(state.batches.flatMap(batch => Array.isArray(batch?.indices) ? batch.indices : []));
     const forcedIndices = new Set();
@@ -1067,6 +1278,33 @@ async function resetAndResummarize() {
     state.batches = [];
     saveChatDebounced();
     updateInjection();
+    return [...forcedIndices];
+}
+
+async function resetAndResummarize() {
+    if (!settings.enabled) {
+        toastr.info(uiText('Enable the summary feature to reset and resummarize.'), uiText(EXTENSION_TITLE));
+        return;
+    }
+    if (summarizing) {
+        toastr.info(uiText('Wait for the current summary request to finish.'), uiText(EXTENSION_TITLE));
+        return;
+    }
+
+    const turnsPerBatch = Math.max(0, Math.floor(Number(settings.resummarizeTurnsPerBatch) || 0));
+    const confirmMessage = turnsPerBatch > 0
+        ? t`This clears the current summary and re-enables its source messages. Eligible history will be resummarized incrementally in batches of ${turnsPerBatch} turn(s).`
+        : uiText('This clears the current summary and re-enables its source messages. History older than the configured recent turns is sent in one request. Very long chats may exceed the model context limit.');
+    const confirmed = await Popup.show.confirm(
+        uiText('Reset and summarize from the beginning?'),
+        confirmMessage,
+    );
+    if (!confirmed) return;
+
+    const context = getContext();
+    const state = getChatState();
+    const forcedIndices = performResetState(context, state);
+
     toastr.info(
         turnsPerBatch > 0
             ? t`Summary reset. Reprocessing eligible history in batches of ${turnsPerBatch} turn(s)...`
@@ -1076,7 +1314,7 @@ async function resetAndResummarize() {
     await summarize({
         allAtOnce: turnsPerBatch === 0,
         turnsPerBatch,
-        forcedIndices: [...forcedIndices],
+        forcedIndices,
     });
 }
 
@@ -1127,6 +1365,7 @@ function savePresetFromFields() {
 
 function setupSettings() {
     $('#incremental-summary-enabled').prop('checked', settings.enabled);
+    $('#incremental-summary-output-format').val(settings.outputFormat);
     $('#incremental-summary-chunk-size').val(settings.chunkSize);
     $('#incremental-summary-keep-recent').val(settings.keepRecent);
     $('#incremental-summary-resummarize-turns').val(settings.resummarizeTurnsPerBatch);
@@ -1145,6 +1384,47 @@ function setupSettings() {
         settings.enabled = $(this).prop('checked');
         saveSettingsDebounced();
         applyPromptExclusions();
+        updateInjection();
+    });
+
+    $('#incremental-summary-output-format').on('change', async function () {
+        const nextFormat = $(this).val() === 'json' ? 'json' : 'text';
+        const prevFormat = settings.outputFormat;
+        if (nextFormat === prevFormat) return;
+
+        if (summarizing) {
+            $(this).val(prevFormat);
+            toastr.info(uiText('Wait for the current summary request to finish.'), uiText(EXTENSION_TITLE));
+            return;
+        }
+
+        const context = getContext();
+        const state = getChatState();
+        if (hasExistingSummaryData(state, context.chat)) {
+            const confirmed = await Popup.show.confirm(
+                uiText('Change output format and resummarize?'),
+                uiText('Existing summary formats would be mixed. Switching format will reset the current summary in this chat and resummarize from the beginning.'),
+            );
+            if (!confirmed) {
+                $(this).val(prevFormat);
+                return;
+            }
+
+            settings.outputFormat = nextFormat;
+            saveSettingsDebounced();
+
+            const turnsPerBatch = Math.max(0, Math.floor(Number(settings.resummarizeTurnsPerBatch) || 0));
+            const forcedIndices = performResetState(context, state);
+            await summarize({
+                allAtOnce: turnsPerBatch === 0,
+                turnsPerBatch,
+                forcedIndices,
+            });
+            return;
+        }
+
+        settings.outputFormat = nextFormat;
+        saveSettingsDebounced();
         updateInjection();
     });
 
@@ -1261,6 +1541,13 @@ async function addSettingsUI() {
                     <input id="incremental-summary-enabled" type="checkbox">
                     <span>${uiText('Enable summary feature')}</span>
                 </label>
+                <div class="incremental-summary-grid">
+                    <label for="incremental-summary-output-format">${uiText('Output format')}</label>
+                    <select id="incremental-summary-output-format" class="text_pole">
+                        <option value="text">${uiText('Plain Text')}</option>
+                        <option value="json">${uiText('JSON')}</option>
+                    </select>
+                </div>
                 <label for="incremental-summary-current">${uiText('Current chat summary')}</label>
                 <textarea id="incremental-summary-current" class="text_pole textarea_compact" rows="8" readonly placeholder="${uiText('No summary has been generated for this chat yet.')}"></textarea>
                 <div id="incremental-summary-current-tokens" style="font-size: 0.8em; text-align: right; color: var(--text-color-muted);">0 tokens</div>

@@ -39,6 +39,8 @@ const KOREAN_TRANSLATIONS = {
     'Detailed dialogue and narration': '대사와 지문 상세 요약',
     'Next batch: ${0} (${1} message(s)).': '다음 묶음: ${0} (${1}개 메시지).',
     'No eligible messages. Keeping the most recent ${0} turn(s) unsummarized.': '요약할 메시지가 없습니다. 최근 ${0}개 대화 턴은 요약하지 않고 유지합니다.',
+    'Waiting for unsummarized messages (${0}/${1} eligible, keeping recent ${2} turn(s)).': '요약 시작 대기 중입니다 (${0}/${1}개 대상, 최근 ${2}개 대화 턴 유지).',
+    'Need at least ${0} eligible message(s) to summarize (currently ${1}, keeping recent ${2} turn(s)).': '요약하려면 대상 메시지가 최소 ${0}개 이상 필요합니다 (현재 ${1}개, 최근 ${2}개 대화 턴 유지).',
     '${0} message(s) summarized. ${1}': '${0}개 메시지를 요약했습니다. ${1}',
     'Processed ${0} message(s) in a single request.': '${0}개 메시지를 한 번의 요청으로 처리했습니다.',
     'Summarized ${0} message(s) in one request.': '${0}개 메시지를 한 번의 요청으로 요약했습니다.',
@@ -94,6 +96,7 @@ const KOREAN_TRANSLATIONS = {
     'Current chat summary': '현재 채팅 요약',
     'No summary has been generated for this chat yet.': '이 채팅의 요약이 아직 없습니다.',
     'Summarized source messages': '요약된 원본 메시지',
+    'Unsummarized messages to start summary': '메시지 요약이 시작되는 미요약 메시지 수',
     'Messages per batch (keeps turns together)': '묶음당 메시지 수 (대화 턴 유지)',
     'Recent turns to keep unsummarized': '요약하지 않고 유지할 최근 대화 턴 수',
     'Automatically compact above (tokens, 0 = off)': '다음 토큰 수 초과 시 자동 압축 (0 = 사용 안 함)',
@@ -170,6 +173,7 @@ const LEGACY_PRESET_ALIASES = {
 const DEFAULT_SETTINGS = {
     enabled: true,
     outputFormat: 'text',
+    startSummaryThreshold: 10,
     chunkSize: 10,
     keepRecent: 2,
     resummarizeTurnsPerBatch: 0,
@@ -187,6 +191,20 @@ let initialized = false;
 
 function isJsonFormat() {
     return settings?.outputFormat === 'json';
+}
+
+function getChunkSize() {
+    return Math.max(1, Math.floor(Number(settings?.chunkSize) || 1));
+}
+
+function getStartSummaryThreshold() {
+    const raw = Number(settings?.startSummaryThreshold);
+    return Number.isFinite(raw) ? Math.max(0, Math.floor(raw)) : DEFAULT_SETTINGS.startSummaryThreshold;
+}
+
+function getKeepRecent() {
+    const raw = Number(settings?.keepRecent);
+    return Number.isFinite(raw) ? Math.max(0, Math.floor(raw)) : DEFAULT_SETTINGS.keepRecent;
 }
 
 function normalizeSettings() {
@@ -230,6 +248,18 @@ function normalizeSettings() {
         activePreset: LEGACY_PRESET_ALIASES[saved.activePreset] ?? saved.activePreset ?? DEFAULT_SETTINGS.activePreset,
         presets,
     };
+    const startSummaryThreshold = Number(settings.startSummaryThreshold);
+    settings.startSummaryThreshold = Number.isFinite(startSummaryThreshold)
+        ? Math.max(0, Math.floor(startSummaryThreshold))
+        : DEFAULT_SETTINGS.startSummaryThreshold;
+    const chunkSize = Number(settings.chunkSize);
+    settings.chunkSize = Number.isFinite(chunkSize)
+        ? Math.max(1, Math.floor(chunkSize))
+        : DEFAULT_SETTINGS.chunkSize;
+    const keepRecent = Number(settings.keepRecent);
+    settings.keepRecent = Number.isFinite(keepRecent)
+        ? Math.max(0, Math.floor(keepRecent))
+        : DEFAULT_SETTINGS.keepRecent;
     const compactAfterTokens = Number(settings.compactAfterTokens);
     settings.compactAfterTokens = Number.isFinite(compactAfterTokens)
         ? Math.max(0, Math.floor(compactAfterTokens))
@@ -428,10 +458,23 @@ function renderSummaryDebug() {
     const summarized = context.chat
         .map((message, index) => ({ message, index }))
         .filter(({ message }) => message?.extra?.incrementalSummaryExcluded);
+    const eligibleIndices = getTargetIndices(true);
+    const keepRecent = getKeepRecent();
+    const startThreshold = getStartSummaryThreshold();
+    const chunkSize = getChunkSize();
     const nextIndices = getTargetIndices();
-    const status = nextIndices.length
-        ? t`Next batch: ${nextIndices.map(index => `#${index + 1}`).join(', ')} (${nextIndices.length} message(s)).`
-        : t`No eligible messages. Keeping the most recent ${Math.max(0, Number(settings.keepRecent) || 0)} turn(s) unsummarized.`;
+
+    let status;
+    if (!eligibleIndices.length) {
+        status = t`No eligible messages. Keeping the most recent ${keepRecent} turn(s) unsummarized.`;
+    } else if (eligibleIndices.length < startThreshold) {
+        status = t`Waiting for unsummarized messages (${eligibleIndices.length}/${startThreshold} eligible, keeping recent ${keepRecent} turn(s)).`;
+    } else if (eligibleIndices.length < chunkSize || !nextIndices.length) {
+        status = t`Need at least ${chunkSize} eligible message(s) to summarize (currently ${eligibleIndices.length}, keeping recent ${keepRecent} turn(s)).`;
+    } else {
+        status = t`Next batch: ${nextIndices.map(index => `#${index + 1}`).join(', ')} (${nextIndices.length} message(s)).`;
+    }
+
     $('#incremental-summary-debug-status').text(
         t`${summarized.length} message(s) summarized. ${status}`,
     );
@@ -501,7 +544,7 @@ function getTargetTurns(forcedIndices = null) {
         turns.at(-1).push(entry);
     }
 
-    const keepRecent = Math.max(0, Number(settings.keepRecent) || 0);
+    const keepRecent = getKeepRecent();
     const cutoff = Math.max(0, turns.length - keepRecent);
     if (!forcedIndices?.size) {
         return turns.slice(0, cutoff);
@@ -525,7 +568,7 @@ function getTargetIndices(allAtOnce = false, turnsPerBatch = 0, forcedIndices = 
             .map(({ index }) => index);
     }
 
-    const limit = Math.max(1, Number(settings.chunkSize) || 1);
+    const limit = getChunkSize();
     const selected = [];
     for (const turn of summarizableTurns) {
         if (selected.length > 0 && selected.length + turn.length > limit) break;
@@ -906,7 +949,12 @@ async function reviewCompactedSummary({ originalSummary, originalTokens, compact
     return result ? 'apply' : 'cancel';
 }
 
-async function summarize({ allAtOnce = false, turnsPerBatch = 0, forcedIndices = [] } = {}) {
+async function summarize({
+    allAtOnce = false,
+    turnsPerBatch = 0,
+    forcedIndices = [],
+    requireBatchSize = false,
+} = {}) {
     if (!settings.enabled) {
         toastr.info(uiText('Enable the summary feature to run summarization.'), uiText(EXTENSION_TITLE));
         return '';
@@ -927,6 +975,7 @@ async function summarize({ allAtOnce = false, turnsPerBatch = 0, forcedIndices =
     let batchCount = 0;
     let latestSummary = '';
     const remainingForcedIndices = new Set(forcedIndices);
+    const chunkSize = getChunkSize();
 
     try {
         while (true) {
@@ -940,12 +989,24 @@ async function summarize({ allAtOnce = false, turnsPerBatch = 0, forcedIndices =
             const chat = context.chat;
             const chatMetadata = context.chatMetadata;
             const normalizedTurnsPerBatch = Math.max(0, Math.floor(Number(turnsPerBatch) || 0));
+
+            if (requireBatchSize && !allAtOnce && normalizedTurnsPerBatch === 0) {
+                const eligibleIndices = getTargetIndices(false, 0, remainingForcedIndices);
+                if (eligibleIndices.length < chunkSize) {
+                    break;
+                }
+            }
+
             const indices = allAtOnce
                 ? [...new Set([...getTargetIndices(true), ...remainingForcedIndices])]
                     .filter(index => Number.isInteger(index) && index >= 0 && index < chat.length)
                     .sort((a, b) => a - b)
                 : getTargetIndices(false, normalizedTurnsPerBatch, remainingForcedIndices);
             if (!indices.length) break;
+
+            if (requireBatchSize && !allAtOnce && normalizedTurnsPerBatch === 0 && indices.length < chunkSize) {
+                break;
+            }
 
             const targetIndices = new Set(indices);
             const targetMessages = indices.map(index => chat[index]);
@@ -1174,8 +1235,13 @@ async function onChatEvent() {
     applyPromptExclusions();
     renderSummaryDebug();
     updateChatMessageIndicators();
-    if (!getTargetIndices().length) return;
-    await summarize();
+
+    const eligibleCount = getTargetIndices(true).length;
+    const startThreshold = getStartSummaryThreshold();
+    const chunkSize = getChunkSize();
+    if (eligibleCount < startThreshold || eligibleCount < chunkSize) return;
+
+    await summarize({ requireBatchSize: true });
 }
 
 function performResetState(context, state) {
@@ -1302,6 +1368,7 @@ function savePresetFromFields() {
 function setupSettings() {
     $('#incremental-summary-enabled').prop('checked', settings.enabled);
     $('#incremental-summary-output-format').val(settings.outputFormat);
+    $('#incremental-summary-start-threshold').val(settings.startSummaryThreshold);
     $('#incremental-summary-chunk-size').val(settings.chunkSize);
     $('#incremental-summary-keep-recent').val(settings.keepRecent);
     $('#incremental-summary-resummarize-turns').val(settings.resummarizeTurnsPerBatch);
@@ -1366,6 +1433,7 @@ function setupSettings() {
     });
 
     for (const [id, key] of [
+        ['#incremental-summary-start-threshold', 'startSummaryThreshold'],
         ['#incremental-summary-chunk-size', 'chunkSize'],
         ['#incremental-summary-keep-recent', 'keepRecent'],
         ['#incremental-summary-resummarize-turns', 'resummarizeTurnsPerBatch'],
@@ -1375,9 +1443,13 @@ function setupSettings() {
     ]) {
         $(id).on('input', function () {
             const value = Number($(this).val());
-            settings[key] = (key === 'resummarizeTurnsPerBatch' || key === 'compactResponseLength')
-                ? (Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0)
-                : value;
+            if (key === 'chunkSize') {
+                settings[key] = Number.isFinite(value) ? Math.max(1, Math.floor(value)) : DEFAULT_SETTINGS.chunkSize;
+            } else if (key === 'startSummaryThreshold' || key === 'keepRecent' || key === 'resummarizeTurnsPerBatch' || key === 'compactResponseLength') {
+                settings[key] = Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
+            } else {
+                settings[key] = value;
+            }
             saveSettingsDebounced();
             updateInjection();
         });
@@ -1459,7 +1531,23 @@ function setupSettings() {
     });
 
     $('#incremental-summary-now').on('click', async () => {
-        await summarize();
+        if (!settings.enabled) {
+            toastr.info(uiText('Enable the summary feature to run summarization.'), uiText(EXTENSION_TITLE));
+            return;
+        }
+        if (summarizing) return;
+
+        const eligibleCount = getTargetIndices(true).length;
+        const chunkSize = getChunkSize();
+        if (eligibleCount < chunkSize) {
+            toastr.info(
+                t`Need at least ${chunkSize} eligible message(s) to summarize (currently ${eligibleCount}, keeping recent ${getKeepRecent()} turn(s)).`,
+                uiText(EXTENSION_TITLE),
+            );
+            return;
+        }
+
+        await summarize({ requireBatchSize: true });
     });
 
     $('#incremental-summary-compact-now').on('click', compactSummaryManually);
@@ -1495,6 +1583,8 @@ async function addSettingsUI() {
                     <div id="incremental-summary-source-list"></div>
                 </details>
                 <div class="incremental-summary-grid">
+                    <label for="incremental-summary-start-threshold">${uiText('Unsummarized messages to start summary')}</label>
+                    <input id="incremental-summary-start-threshold" class="text_pole" type="number" min="0" max="500">
                     <label for="incremental-summary-chunk-size">${uiText('Messages per batch (keeps turns together)')}</label>
                     <input id="incremental-summary-chunk-size" class="text_pole" type="number" min="1" max="500">
                     <label for="incremental-summary-keep-recent">${uiText('Recent turns to keep unsummarized')}</label>
